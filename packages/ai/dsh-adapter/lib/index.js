@@ -27406,7 +27406,7 @@ var GitHubUpdateChecker = class {
 };
 
 // packages/ai/dsh-adapter/src/host.ts
-var BUILD_PLUGIN_VERSION = true ? "0.1.0" : "0.1.0";
+var BUILD_PLUGIN_VERSION = true ? "0.0.2" : "0.1.0";
 function readLivePluginVersion() {
   try {
     const raw = readFileSync(new URL("../package.json", import.meta.url), "utf8");
