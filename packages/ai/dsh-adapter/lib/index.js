@@ -5229,9 +5229,9 @@ var require_websocket_server = __commonJS({
 });
 
 // packages/ai/dsh-adapter/src/host.ts
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join as join3 } from "node:path";
+import { dirname, join as join3 } from "node:path";
 
 // node_modules/.pnpm/zod@4.6.7/node_modules/zod/v4/classic/external.js
 var external_exports = {};
@@ -27405,7 +27405,7 @@ var GitHubUpdateChecker = class {
 };
 
 // packages/ai/dsh-adapter/src/host.ts
-var BUILD_PLUGIN_VERSION = true ? "0.0.6" : "0.1.0";
+var BUILD_PLUGIN_VERSION = true ? "0.0.7" : "0.1.0";
 function readLivePluginVersion() {
   try {
     const raw = readFileSync(new URL("../package.json", import.meta.url), "utf8");
@@ -27463,9 +27463,45 @@ var createInstanceSchema = external_exports.object({
   maxRamMb: external_exports.number().int().min(1024).max(131072).default(4096),
   eulaAccepted: external_exports.literal(true)
 }).refine((v) => v.minRamMb <= v.maxRamMb, { message: "\u6700\u5C0F\u5185\u5B58\u4E0D\u80FD\u9AD8\u4E8E\u6700\u5927\u5185\u5B58" });
+var pluginSettingsSchema = external_exports.object({
+  instancesDir: external_exports.string().min(1).max(260),
+  defaultCore: external_exports.string().min(1).max(32).default("paper"),
+  defaultMinecraftVersion: external_exports.string().min(1).max(32).default("1.21.4"),
+  defaultPort: external_exports.number().int().min(1024).max(65535).default(25565),
+  defaultMinRamMb: external_exports.number().int().min(512).max(131072).default(1024),
+  defaultMaxRamMb: external_exports.number().int().min(1024).max(131072).default(4096),
+  requireApproval: external_exports.boolean().default(true),
+  autoCheckUpdate: external_exports.boolean().default(true)
+}).refine((v) => v.defaultMinRamMb <= v.defaultMaxRamMb, { message: "\u9ED8\u8BA4\u6700\u5C0F\u5185\u5B58\u4E0D\u80FD\u9AD8\u4E8E\u9ED8\u8BA4\u6700\u5927\u5185\u5B58" });
+function loadPluginSettings(settingsFile, fallbackInstancesDir) {
+  const defaults = {
+    instancesDir: fallbackInstancesDir,
+    defaultCore: "paper",
+    defaultMinecraftVersion: "1.21.4",
+    defaultPort: 25565,
+    defaultMinRamMb: 1024,
+    defaultMaxRamMb: 4096,
+    requireApproval: true,
+    autoCheckUpdate: true
+  };
+  try {
+    const raw = readFileSync(settingsFile, "utf8");
+    const parsed = pluginSettingsSchema.safeParse({ ...defaults, ...JSON.parse(raw) });
+    if (parsed.success) return parsed.data;
+  } catch {
+  }
+  return defaults;
+}
+function savePluginSettings(settingsFile, next) {
+  mkdirSync(dirname(settingsFile), { recursive: true });
+  writeFileSync(settingsFile, JSON.stringify(next, null, 2) + "\n", "utf8");
+}
 function apply(ctx, config2 = {}) {
   const defaultBase = join3(homedir(), ".dsh", "game-servers");
-  const instancesDir = config2.instancesDir?.trim() || process.env.DSH_GAME_INSTANCES_DIR || defaultBase;
+  const settingsFile = join3(homedir(), ".dsh", "game-server-settings.json");
+  const fallbackInstancesDir = config2.instancesDir?.trim() || process.env.DSH_GAME_INSTANCES_DIR || defaultBase;
+  let pluginSettings = loadPluginSettings(settingsFile, fallbackInstancesDir);
+  let instancesDir = pluginSettings.instancesDir;
   const recentLogs = [];
   const createUpdateChecker = () => new GitHubUpdateChecker({ currentVersion: readLivePluginVersion() });
   let cachedUpdateChecker = createUpdateChecker();
@@ -27487,7 +27523,7 @@ function apply(ctx, config2 = {}) {
       });
     });
   }
-  const runtime = new MinecraftRuntime(instancesDir, {
+  let runtime = new MinecraftRuntime(instancesDir, {
     onLog: (instanceId, line, level) => {
       recentLogs.push({ at: (/* @__PURE__ */ new Date()).toISOString(), instanceId, level, line });
       if (recentLogs.length > 500) recentLogs.splice(0, recentLogs.length - 500);
@@ -27746,9 +27782,44 @@ function apply(ctx, config2 = {}) {
               sendJson(res, 200, {
                 pluginVersion: readLivePluginVersion(),
                 instancesDir,
+                settings: pluginSettings,
                 cores: runtime.listCores(true),
                 instances,
                 logs: recentLogs.slice(-100)
+              });
+              return;
+            }
+            if (req.method === "GET" && subPath === "/settings") {
+              sendJson(res, 200, {
+                settings: pluginSettings,
+                settingsFile,
+                pluginVersion: readLivePluginVersion()
+              });
+              return;
+            }
+            if (req.method === "POST" && subPath === "/settings") {
+              const body = await readJsonBody(req);
+              const merged = pluginSettingsSchema.parse({
+                ...pluginSettings,
+                ...body,
+                instancesDir: typeof body.instancesDir === "string" && body.instancesDir.trim() ? body.instancesDir.trim() : pluginSettings.instancesDir
+              });
+              const dirChanged = merged.instancesDir !== pluginSettings.instancesDir;
+              savePluginSettings(settingsFile, merged);
+              pluginSettings = merged;
+              if (dirChanged) {
+                instancesDir = merged.instancesDir;
+                runtime = new MinecraftRuntime(instancesDir, {
+                  onLog: (instanceId, line, level) => {
+                    recentLogs.push({ at: (/* @__PURE__ */ new Date()).toISOString(), instanceId, level, line });
+                    if (recentLogs.length > 500) recentLogs.splice(0, recentLogs.length - 500);
+                  }
+                });
+              }
+              sendJson(res, 200, {
+                ok: true,
+                settings: pluginSettings,
+                settingsFile
               });
               return;
             }

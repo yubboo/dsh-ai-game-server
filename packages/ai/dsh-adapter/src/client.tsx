@@ -42,9 +42,21 @@ interface UpdateStatus {
   error?: string;
 }
 
+interface PluginSettings {
+  instancesDir: string;
+  defaultCore: string;
+  defaultMinecraftVersion: string;
+  defaultPort: number;
+  defaultMinRamMb: number;
+  defaultMaxRamMb: number;
+  requireApproval: boolean;
+  autoCheckUpdate: boolean;
+}
+
 interface StateReply {
   pluginVersion?: string;
   instancesDir: string;
+  settings?: PluginSettings;
   cores: CoreInfo[];
   instances: InstanceInfo[];
   logs: LogRow[];
@@ -213,7 +225,49 @@ const PANEL_CSS = `
 .dgs-btn:hover:not(:disabled) {
   background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,0.16));
 }
+.dgs-btn.primary {
+  background: rgba(59,130,246,0.22);
+  border-color: rgba(59,130,246,0.55);
+}
+.dgs-btn.primary:hover:not(:disabled) {
+  background: rgba(59,130,246,0.34);
+}
 .dgs-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.dgs-workbench {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 24px 28px 36px;
+  height: 100%;
+  overflow-y: auto;
+  box-sizing: border-box;
+  color: var(--dsw-alias-label-primary, #e6edf5);
+  font-size: 13px;
+}
+.dgs-wb-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(300px, 0.95fr);
+  gap: 16px;
+  align-items: start;
+}
+@media (max-width: 860px) {
+  .dgs-wb-grid { grid-template-columns: 1fr; }
+}
+.dgs-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  color: var(--dsw-alias-label-primary, #e6edf5);
+  font-size: 13px;
+}
+.dgs-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.dgs-label {
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary, #8fa0b5);
+}
 .dgs-input {
   padding: 6px 8px;
   border-radius: 6px;
@@ -655,6 +709,225 @@ function PluginDetailVersionSection({ subject }: { subject?: unknown }) {
   );
 }
 
+function GameServerWorkbenchPage() {
+  ensurePanelCss();
+  return (
+    <div className="dgs-workbench">
+      <div className="dgs-head" style={{ marginBottom: 16 }}>
+        <div className="dgs-row" style={{ gap: 10 }}>
+          <ServerGlyph size={22} />
+          <div>
+            <h2 className="dgs-title" style={{ fontSize: 18 }}>游戏服务器工作台</h2>
+            <div className="dgs-muted">Minecraft 五大类多核心管理 · 环境检测 · 原生审批与实时日志</div>
+          </div>
+        </div>
+      </div>
+      <GameServerPanel />
+    </div>
+  );
+}
+
+function GameServerSettingsSection() {
+  ensurePanelCss();
+  const [settings, setSettings] = useState<PluginSettings | null>(null);
+  const [settingsFile, setSettingsFile] = useState("");
+  const [pluginVersion, setPluginVersion] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const { status, checking, updating, updateMsg, check, triggerUpdate } = usePluginUpdateStatus();
+
+  const loadSettings = useCallback(async () => {
+    try {
+      const res = await fetch("/api/dsh-game-server/settings");
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as {
+        settings: PluginSettings;
+        settingsFile?: string;
+        pluginVersion?: string;
+      };
+      setSettings(data.settings);
+      setSettingsFile(data.settingsFile ?? "");
+      setPluginVersion(data.pluginVersion ?? "");
+    } catch (error) {
+      setNotice({ kind: "err", text: `读取设置失败：${error instanceof Error ? error.message : String(error)}` });
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadSettings();
+  }, [loadSettings]);
+
+  const onSave = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!settings) return;
+    setSaving(true);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/dsh-game-server/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(settings),
+      });
+      const data = (await res.json()) as { ok?: boolean; settings?: PluginSettings; error?: string };
+      if (!res.ok || !data.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+      if (data.settings) setSettings(data.settings);
+      setNotice({ kind: "ok", text: "设置已保存并立即生效。" });
+    } catch (error) {
+      setNotice({ kind: "err", text: `保存失败：${error instanceof Error ? error.message : String(error)}` });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="dgs-settings">
+      <div className="dgs-head" style={{ marginBottom: 0 }}>
+        <div>
+          <h3 className="dgs-title" style={{ fontSize: 16 }}>游戏服务器设置</h3>
+          <div className="dgs-muted">
+            当前插件版本：{pluginVersion ? `v${pluginVersion}` : "读取中..."}
+            {settingsFile ? ` · 配置文件：${settingsFile}` : ""}
+          </div>
+        </div>
+        <button type="button" className="dgs-btn" disabled={checking} onClick={() => void check(true)}>
+          {checking ? "检查中..." : "检查更新"}
+        </button>
+      </div>
+
+      {notice ? <div className={`dgs-banner ${notice.kind}`}>{notice.text}</div> : null}
+
+      {!settings ? (
+        <div className="dgs-card">
+          <div className="dgs-muted">正在加载游戏服务器配置...</div>
+        </div>
+      ) : (
+        <form className="dgs-card" onSubmit={onSave} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          <div className="dgs-field">
+            <label className="dgs-label">实例存储目录（instancesDir）</label>
+            <input
+              className="dgs-input"
+              value={settings.instancesDir}
+              onChange={(e) => setSettings({ ...settings, instancesDir: e.target.value })}
+              placeholder="例如 C:\Users\...\game-servers"
+            />
+          </div>
+
+          <div className="dgs-grid">
+            <div className="dgs-field">
+              <label className="dgs-label">默认服务端核心</label>
+              <select
+                className="dgs-input"
+                value={settings.defaultCore}
+                onChange={(e) => setSettings({ ...settings, defaultCore: e.target.value })}
+              >
+                <option value="paper">Paper（插件端 · 已实现）</option>
+                <option value="vanilla">Vanilla（原版端）</option>
+                <option value="purpur">Purpur（插件端）</option>
+                <option value="fabric">Fabric（模组端）</option>
+                <option value="neoforge">NeoForge（模组端）</option>
+                <option value="velocity">Velocity（群组端）</option>
+              </select>
+            </div>
+            <div className="dgs-field">
+              <label className="dgs-label">默认 Minecraft 版本</label>
+              <input
+                className="dgs-input"
+                value={settings.defaultMinecraftVersion}
+                onChange={(e) => setSettings({ ...settings, defaultMinecraftVersion: e.target.value })}
+                placeholder="1.21.4"
+              />
+            </div>
+            <div className="dgs-field">
+              <label className="dgs-label">默认游戏端口</label>
+              <input
+                className="dgs-input"
+                type="number"
+                value={settings.defaultPort}
+                onChange={(e) => setSettings({ ...settings, defaultPort: Number(e.target.value) || 25565 })}
+              />
+            </div>
+            <div className="dgs-field">
+              <label className="dgs-label">默认内存区间（MB）</label>
+              <div className="dgs-row" style={{ flexWrap: "nowrap" }}>
+                <input
+                  className="dgs-input"
+                  type="number"
+                  value={settings.defaultMinRamMb}
+                  onChange={(e) => setSettings({ ...settings, defaultMinRamMb: Number(e.target.value) || 1024 })}
+                  title="最小内存 MB"
+                />
+                <span className="dgs-muted">~</span>
+                <input
+                  className="dgs-input"
+                  type="number"
+                  value={settings.defaultMaxRamMb}
+                  onChange={(e) => setSettings({ ...settings, defaultMaxRamMb: Number(e.target.value) || 4096 })}
+                  title="最大内存 MB"
+                />
+              </div>
+            </div>
+          </div>
+
+          <label className="dgs-row" style={{ cursor: "pointer" }}>
+            <input
+              type="checkbox"
+              checked={settings.requireApproval}
+              onChange={(e) => setSettings({ ...settings, requireApproval: e.target.checked })}
+            />
+            <span>AI 执行建服 / 启停等变更操作时，强制弹出 DSH 原生审批确认（推荐开启）</span>
+          </label>
+
+          <label className="dgs-row" style={{ cursor: "pointer" }}>
+            <input
+              type="checkbox"
+              checked={settings.autoCheckUpdate}
+              onChange={(e) => setSettings({ ...settings, autoCheckUpdate: e.target.checked })}
+            />
+            <span>打开插件页时自动检查 GitHub 新版本</span>
+          </label>
+
+          <div className="dgs-row">
+            <button type="submit" className="dgs-btn primary" disabled={saving}>
+              {saving ? "保存中..." : "保存设置"}
+            </button>
+            <button type="button" className="dgs-btn" onClick={() => void loadSettings()}>
+              重新加载
+            </button>
+          </div>
+        </form>
+      )}
+
+      {status ? (
+        <div className="dgs-card">
+          <div className="dgs-head" style={{ marginBottom: 0 }}>
+            <div>
+              <strong>
+                {status.source === "error"
+                  ? `更新检查失败：${status.error ?? "网络错误"}`
+                  : status.updateAvailable && status.latestVersion
+                    ? `发现新版本 v${status.latestVersion}`
+                    : `已是最新版本（v${status.currentVersion}）`}
+              </strong>
+              {status.latestCommit ? (
+                <div className="dgs-muted">
+                  最新推送：{status.latestCommit}
+                  {status.latestCommitMessage ? ` (${status.latestCommitMessage})` : ""}
+                </div>
+              ) : null}
+            </div>
+            {status.updateAvailable && status.canSelfUpdate && status.latestVersion ? (
+              <button type="button" className="dgs-btn primary" disabled={updating} onClick={() => void triggerUpdate()}>
+                {updating ? "更新中..." : `一键更新到 v${status.latestVersion}`}
+              </button>
+            ) : null}
+          </div>
+          {updateMsg ? <div className="dgs-muted" style={{ marginTop: 6 }}>{updateMsg}</div> : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 interface ClientContext {
   sidebarRight?: {
     openTab?: (kind: string, options?: Record<string, unknown>) => void;
@@ -679,7 +952,14 @@ interface ClientContext {
   slots: {
     inject: (name: string, factory: () => () => void) => () => void;
     register: (
-      meta: { name: string; key?: string; id?: string },
+      meta: {
+        name: string;
+        key?: string;
+        id?: string;
+        order?: number;
+        label?: string | (() => string);
+        icon?: typeof ServerGlyph;
+      },
       component: (...args: any[]) => any,
     ) => () => void;
   };
@@ -691,6 +971,56 @@ export const inject = ["sidebarRightTabs", "slots"];
 
 export function apply(ctx: ClientContext): void {
   const PLUGIN_ID = "dsh-ai-game-server";
+  // 1. 左侧主导航栏入口 + 全屏工作台页面（与 MC 模组工坊 / 饥荒开服 同级）
+  ctx.effect(
+    () =>
+      ctx.slots.inject("sidebar.panellist", () =>
+        ctx.slots.register(
+          {
+            name: "sidebar.panellist",
+            id: PLUGIN_ID,
+            order: 45,
+            label: "游戏服务器",
+          },
+          ServerGlyph,
+        ),
+      ),
+    "dsh-ai-game-server:sidebar-nav",
+  );
+
+  ctx.effect(
+    () =>
+      ctx.slots.inject("main", () =>
+        ctx.slots.register(
+          {
+            name: "main",
+            key: PLUGIN_ID,
+          },
+          GameServerWorkbenchPage,
+        ),
+      ),
+    "dsh-ai-game-server:main-workbench",
+  );
+
+  // 2. 设置中心配置页（DSH「设置」弹窗中的「游戏服务器」标签）
+  ctx.effect(
+    () =>
+      ctx.slots.inject("settings.section", () =>
+        ctx.slots.register(
+          {
+            name: "settings.section",
+            id: PLUGIN_ID,
+            order: 80,
+            label: () => "游戏服务器",
+            icon: ServerGlyph,
+          },
+          GameServerSettingsSection,
+        ),
+      ),
+    "dsh-ai-game-server:settings-section",
+  );
+
+  // 3. 会话右侧边栏快捷标签
   ctx.effect(
     () =>
       ctx.sidebarRightTabs.register({

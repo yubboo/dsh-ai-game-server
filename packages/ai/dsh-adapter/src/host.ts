@@ -1,7 +1,7 @@
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { z } from "zod";
 import { MinecraftRuntime } from "@dsh-ai-game-server/minecraft";
 import { GitHubUpdateChecker } from "./update-checker.js";
@@ -136,9 +136,53 @@ const createInstanceSchema = z
   })
   .refine((v) => v.minRamMb <= v.maxRamMb, { message: "最小内存不能高于最大内存" });
 
+const pluginSettingsSchema = z
+  .object({
+    instancesDir: z.string().min(1).max(260),
+    defaultCore: z.string().min(1).max(32).default("paper"),
+    defaultMinecraftVersion: z.string().min(1).max(32).default("1.21.4"),
+    defaultPort: z.number().int().min(1024).max(65535).default(25565),
+    defaultMinRamMb: z.number().int().min(512).max(131072).default(1024),
+    defaultMaxRamMb: z.number().int().min(1024).max(131072).default(4096),
+    requireApproval: z.boolean().default(true),
+    autoCheckUpdate: z.boolean().default(true),
+  })
+  .refine((v) => v.defaultMinRamMb <= v.defaultMaxRamMb, { message: "默认最小内存不能高于默认最大内存" });
+
+type PluginSettings = z.infer<typeof pluginSettingsSchema>;
+
+function loadPluginSettings(settingsFile: string, fallbackInstancesDir: string): PluginSettings {
+  const defaults: PluginSettings = {
+    instancesDir: fallbackInstancesDir,
+    defaultCore: "paper",
+    defaultMinecraftVersion: "1.21.4",
+    defaultPort: 25565,
+    defaultMinRamMb: 1024,
+    defaultMaxRamMb: 4096,
+    requireApproval: true,
+    autoCheckUpdate: true,
+  };
+  try {
+    const raw = readFileSync(settingsFile, "utf8");
+    const parsed = pluginSettingsSchema.safeParse({ ...defaults, ...(JSON.parse(raw) as Record<string, unknown>) });
+    if (parsed.success) return parsed.data;
+  } catch {
+    // First run or unreadable settings file; use defaults.
+  }
+  return defaults;
+}
+
+function savePluginSettings(settingsFile: string, next: PluginSettings): void {
+  mkdirSync(dirname(settingsFile), { recursive: true });
+  writeFileSync(settingsFile, JSON.stringify(next, null, 2) + "\n", "utf8");
+}
+
 export function apply(ctx: DshContext, config: DshGameServerConfig = {}): void {
   const defaultBase = join(homedir(), ".dsh", "game-servers");
-  const instancesDir = config.instancesDir?.trim() || process.env.DSH_GAME_INSTANCES_DIR || defaultBase;
+  const settingsFile = join(homedir(), ".dsh", "game-server-settings.json");
+  const fallbackInstancesDir = config.instancesDir?.trim() || process.env.DSH_GAME_INSTANCES_DIR || defaultBase;
+  let pluginSettings = loadPluginSettings(settingsFile, fallbackInstancesDir);
+  let instancesDir = pluginSettings.instancesDir;
 
   const recentLogs: Array<{ at: string; instanceId: string; level: string; line: string }> = [];
   const createUpdateChecker = () => new GitHubUpdateChecker({ currentVersion: readLivePluginVersion() });
@@ -161,7 +205,7 @@ export function apply(ctx: DshContext, config: DshGameServerConfig = {}): void {
       });
     });
   }
-  const runtime = new MinecraftRuntime(instancesDir, {
+  let runtime = new MinecraftRuntime(instancesDir, {
     onLog: (instanceId, line, level) => {
       recentLogs.push({ at: new Date().toISOString(), instanceId, level, line });
       if (recentLogs.length > 500) recentLogs.splice(0, recentLogs.length - 500);
@@ -432,9 +476,47 @@ export function apply(ctx: DshContext, config: DshGameServerConfig = {}): void {
                 sendJson(res, 200, {
                   pluginVersion: readLivePluginVersion(),
                   instancesDir,
+                  settings: pluginSettings,
                   cores: runtime.listCores(true),
                   instances,
                   logs: recentLogs.slice(-100),
+                });
+                return;
+              }
+              if (req.method === "GET" && subPath === "/settings") {
+                sendJson(res, 200, {
+                  settings: pluginSettings,
+                  settingsFile,
+                  pluginVersion: readLivePluginVersion(),
+                });
+                return;
+              }
+              if (req.method === "POST" && subPath === "/settings") {
+                const body = await readJsonBody(req);
+                const merged = pluginSettingsSchema.parse({
+                  ...pluginSettings,
+                  ...body,
+                  instancesDir:
+                    typeof body.instancesDir === "string" && body.instancesDir.trim()
+                      ? body.instancesDir.trim()
+                      : pluginSettings.instancesDir,
+                });
+                const dirChanged = merged.instancesDir !== pluginSettings.instancesDir;
+                savePluginSettings(settingsFile, merged);
+                pluginSettings = merged;
+                if (dirChanged) {
+                  instancesDir = merged.instancesDir;
+                  runtime = new MinecraftRuntime(instancesDir, {
+                    onLog: (instanceId, line, level) => {
+                      recentLogs.push({ at: new Date().toISOString(), instanceId, level, line });
+                      if (recentLogs.length > 500) recentLogs.splice(0, recentLogs.length - 500);
+                    },
+                  });
+                }
+                sendJson(res, 200, {
+                  ok: true,
+                  settings: pluginSettings,
+                  settingsFile,
                 });
                 return;
               }

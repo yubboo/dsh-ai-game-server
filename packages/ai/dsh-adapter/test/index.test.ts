@@ -44,6 +44,8 @@ describe("dsh native plugin & bundle", () => {
       const clientBundle = await readFile(resolve(dir, "lib/client.js"), "utf8");
       expect(clientBundle).toContain(`window.__ModuleLoader__.load`);
       expect(clientBundle).toContain(JSON.stringify(pkg.name));
+      expect(clientBundle).toContain("sidebar.panellist");
+      expect(clientBundle).toContain("settings.section");
       expect(clientBundle).toContain("sidebar.right.pane.tab");
       expect(clientBundle).toContain("plugins.detail.section");
     }

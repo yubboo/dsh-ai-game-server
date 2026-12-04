@@ -1,6 +1,6 @@
 {
   "name": "@dsh-ai-game-server/dsh-adapter",
-  "version": "0.0.6",
+  "version": "0.0.7",
   "description": "DSH（DeepSeek Harness）原生游戏服务器插件（支持 GitHub 与本地目录安装，内置右侧边栏控制面板）",
   "type": "module",
   "main": "./lib/index.js",
