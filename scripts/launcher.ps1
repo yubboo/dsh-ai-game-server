@@ -15,7 +15,7 @@ param(
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
-$RepositoryUrl = "https://github.com/yubboo/ai-game-server.git"
+$RepositoryUrl = "https://github.com/yubboo/dsh-ai-game-server.git"
 Set-Location -LiteralPath $ProjectRoot
 
 function Write-Header {

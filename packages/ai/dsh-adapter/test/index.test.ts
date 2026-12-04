@@ -1,17 +1,26 @@
 import { describe, expect, it } from "vitest";
 import { createDshMcpPatch } from "../src/index.js";
 
-describe("DSH profile adapter", () => {
-  it("creates an SDK profile patch for the authenticated MCP endpoint", () => {
-    const patch = createDshMcpPatch("https://control.example/mcp", "secret-token");
-    expect(patch).toContain("name: '@deepseek-ai/dsh-mcp-client'");
-    expect(patch).toContain("transport: streamable-http");
-    expect(patch).toContain('"https://control.example/mcp"');
-    expect(patch).toContain('"Bearer secret-token"');
+describe("dsh-adapter patch generator", () => {
+  it("generates Streamable HTTP MCP patch for external official DSH", () => {
+    const yaml = createDshMcpPatch({
+      mcpUrl: "http://127.0.0.1:4310/mcp",
+      token: "test-token",
+    });
+    expect(yaml).toContain("@deepseek-ai/dsh-mcp-client");
+    expect(yaml).toContain("http://127.0.0.1:4310/mcp");
+    expect(yaml).toContain("Bearer test-token");
+    expect(yaml).not.toContain("- remove:");
   });
 
-  it("escapes YAML string values", () => {
-    const patch = createDshMcpPatch("http://127.0.0.1:4310/mcp?label=\"x\"", "token");
-    expect(patch).toContain("\\\"x\\\"");
+  it("can strip default host shell and fs tools for strict game-ops profiles", () => {
+    const yaml = createDshMcpPatch({
+      mcpUrl: "https://game.example.com/mcp",
+      token: "prod-token",
+      disableHostShellTools: true,
+    });
+    expect(yaml).toContain("- remove:");
+    expect(yaml).toContain("@deepseek-ai/dsh-tool-bash");
+    expect(yaml).toContain("@deepseek-ai/dsh-tool-fs");
   });
 });

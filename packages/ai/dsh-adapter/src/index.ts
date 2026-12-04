@@ -1,35 +1,41 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import { DeepSeekHarness } from "@deepseek-ai/dsh-sdk-client";
 
-export interface DshGatewayOptions {
-  dshHome: string;
-  patchFile: string;
+export interface DshPatchOptions {
   mcpUrl: string;
   token: string;
-  provider?: string;
-  model?: string;
+  serverName?: string;
+  /**
+   * 为 true 时在生成补丁中显式移除 DSH 默认宿主机 shell/任意文件工具，
+   * 确保游戏运维专用 Profile 严格遵守最小权限边界。
+   */
+  disableHostShellTools?: boolean;
 }
 
-export interface DshChatResult {
-  sessionId: string;
-  response: string;
-  finishReason: string | null;
-}
+const HOST_SHELL_PLUGINS = [
+  "@deepseek-ai/dsh-tool-bash",
+  "@deepseek-ai/dsh-tool-bash-persistent",
+  "@deepseek-ai/dsh-tool-pwsh",
+  "@deepseek-ai/dsh-tool-pwsh-persistent",
+  "@deepseek-ai/dsh-tool-fs",
+  "@deepseek-ai/dsh-tool-fs-search",
+  "@deepseek-ai/dsh-tool-str-replace-editor",
+];
 
-export function createDshMcpPatch(mcpUrl: string, token: string): string {
+export function createDshMcpPatch(options: DshPatchOptions): string {
   const quote = (value: string) => JSON.stringify(value);
-  return [
+  const lines: string[] = [
+    "# 适用于官方 DSH（本机 / 1Panel / 宝塔部署）的 MCP 安全接入补丁",
     "- insert:",
-    "    - id: ai-game-server-mcp",
+    "    - id: dsh-ai-game-server-mcp",
     "      name: '@deepseek-ai/dsh-mcp-client'",
     "      config:",
-    "        serverName: ai_game_server",
+    `        serverName: ${options.serverName ?? "dsh_ai_game_server"}`,
     "        transport: streamable-http",
-    "        url: " + quote(mcpUrl),
+    `        url: ${quote(options.mcpUrl)}`,
     "        headers:",
-    "          Authorization: " + quote("Bearer " + token),
-    "        failOnStartupError: true",
+    `          Authorization: ${quote("Bearer " + options.token)}`,
+    "        failOnStartupError: false",
     "        startupTimeoutMs: 15000",
     "        toolCallTimeoutMs: 300000",
     "        reconnect:",
@@ -37,69 +43,22 @@ export function createDshMcpPatch(mcpUrl: string, token: string): string {
     "          initialDelayMs: 500",
     "          maxDelayMs: 30000",
     "          maxAttempts: 10",
-    "",
-  ].join("\n");
-}
+  ];
 
-export class DshGateway {
-  private harness: DeepSeekHarness | undefined;
-  private ready = false;
-
-  constructor(private readonly options: DshGatewayOptions) {}
-
-  status() {
-    return {
-      available: true,
-      started: this.ready,
-      profile: "sdk",
-      runtimeVersion: "0.2.2-rc.5",
-      home: this.options.dshHome,
-    };
-  }
-
-  async start(): Promise<void> {
-    await this.ensureStarted();
-  }
-
-  async chat(message: string, sessionId?: string): Promise<DshChatResult> {
-    await this.start();
-    const result = await this.harness!.run(message, sessionId ? { sessionId } : undefined);
-    return {
-      sessionId: result.sessionId,
-      response: result.finalResponse,
-      finishReason: result.finishReason,
-    };
-  }
-
-  async close(): Promise<void> {
-    if (!this.harness) return;
-    await this.harness.close();
-    this.harness = undefined;
-    this.ready = false;
-  }
-
-  private async ensureStarted(): Promise<void> {
-    if (this.harness) return;
-    await mkdir(dirname(this.options.patchFile), { recursive: true });
-    await mkdir(this.options.dshHome, { recursive: true });
-    await writeFile(this.options.patchFile, createDshMcpPatch(this.options.mcpUrl, this.options.token), "utf8");
-
-    const harness = new DeepSeekHarness({
-      profile: "sdk",
-      initializeTimeoutMs: 60_000,
-      dshHome: this.options.dshHome,
-      patches: [this.options.patchFile],
-      ...(this.options.provider ? { provider: this.options.provider } : {}),
-      ...(this.options.model ? { model: this.options.model } : {}),
-    });
-    this.harness = harness;
-    try {
-      await harness.start();
-      this.ready = true;
-    } catch (error) {
-      await harness.close().catch(() => {});
-      this.harness = undefined;
-      throw error;
+  if (options.disableHostShellTools) {
+    lines.push("- remove:");
+    for (const pluginName of HOST_SHELL_PLUGINS) {
+      lines.push(`    - name: '${pluginName}'`);
     }
   }
+
+  lines.push("");
+  return lines.join("\n");
+}
+
+export async function writeDshMcpPatch(patchFile: string, options: DshPatchOptions): Promise<string> {
+  const content = createDshMcpPatch(options);
+  await mkdir(dirname(patchFile), { recursive: true });
+  await writeFile(patchFile, content, "utf8");
+  return content;
 }

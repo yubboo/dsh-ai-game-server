@@ -1,108 +1,179 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { randomUUID } from "node:crypto";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { z } from "zod";
-import type { ToolName, ToolResponse } from "@ai-game-server/contracts-core";
-
-export type ToolSubmitter = (nodeId: string, toolName: ToolName, input: unknown, source: "dsh") => Promise<ToolResponse>;
-export type NodeLister = () => unknown;
+import {
+  CallToolRequestSchema,
+  ListToolsRequestSchema,
+  type Tool,
+} from "@modelcontextprotocol/sdk/types.js";
+import { isReadOnlyTool } from "@dsh-ai-game-server/contracts-core";
+import type { TaskOrchestrator } from "./orchestrator.js";
+import type { ControlStore } from "./store.js";
 
 interface McpSession {
-  server: McpServer;
+  server: Server;
   transport: StreamableHTTPServerTransport;
 }
 
-export class GameMcpEndpoint {
+export class DynamicMcpBridge {
   private readonly sessions = new Map<string, McpSession>();
 
-  constructor(private readonly submit: ToolSubmitter, private readonly listNodes: NodeLister) {}
+  constructor(
+    private readonly store: ControlStore,
+    private readonly orchestrator: TaskOrchestrator,
+  ) {}
 
-  async handle(req: import("node:http").IncomingMessage, res: import("node:http").ServerResponse, body?: unknown): Promise<void> {
+  async handle(req: IncomingMessage, res: ServerResponse, body?: unknown): Promise<void> {
     const sessionId = req.headers["mcp-session-id"];
     let session = typeof sessionId === "string" ? this.sessions.get(sessionId) : undefined;
     if (typeof sessionId === "string" && !session) {
       res.writeHead(404).end("Unknown MCP session");
       return;
     }
-    if (!session) session = this.createSession();
+    if (!session) {
+      session = await this.createSession();
+    }
     await session.transport.handleRequest(req, res, body);
   }
 
   async close(): Promise<void> {
     const sessions = [...this.sessions.values()];
     this.sessions.clear();
-    await Promise.all(sessions.map(async (session) => {
-      await session.transport.close().catch(() => {});
-      await session.server.close().catch(() => {});
-    }));
+    await Promise.all(
+      sessions.map(async (session) => {
+        await session.transport.close().catch(() => {});
+        await session.server.close().catch(() => {});
+      }),
+    );
   }
 
-  private createSession(): McpSession {
-    const server = new McpServer({ name: "ai-game-server", version: "0.1.0" });
-    const transport = new StreamableHTTPServerTransport({
-      sessionIdGenerator: () => crypto.randomUUID(),
-      onsessioninitialized: (id) => { this.sessions.set(id, { server, transport }); },
+  private async createSession(): Promise<McpSession> {
+    const server = new Server(
+      { name: "dsh-ai-game-server", version: "0.1.0" },
+      { capabilities: { tools: {} } },
+    );
+
+    server.setRequestHandler(ListToolsRequestSchema, async () => {
+      const tools: Tool[] = [
+        {
+          name: "game_list_nodes",
+          description: "列出所有已注册的游戏服务器节点、在线状态及各自支持的工具列表。",
+          inputSchema: { type: "object", properties: {} },
+        },
+        {
+          name: "game_get_task",
+          description: "按 taskId 查询任务当前状态（如审批进度、执行结果或错误信息）。",
+          inputSchema: {
+            type: "object",
+            properties: {
+              taskId: { type: "string", description: "任务 ID" },
+            },
+            required: ["taskId"],
+          },
+        },
+      ];
+
+      for (const descriptor of this.orchestrator.listAllTools()) {
+        const baseSchema = descriptor.inputJsonSchema;
+        const baseProperties =
+          typeof baseSchema.properties === "object" && baseSchema.properties !== null
+            ? (baseSchema.properties as Record<string, unknown>)
+            : {};
+        const baseRequired = Array.isArray(baseSchema.required)
+          ? (baseSchema.required as string[])
+          : [];
+
+        tools.push({
+          name: descriptor.mcpName,
+          description: `${descriptor.description}（风险级别：${descriptor.riskLevel}${descriptor.requiresApproval ? "，需人工审批" : "，自动执行"}）`,
+          inputSchema: {
+            type: "object",
+            properties: {
+              nodeId: { type: "string", description: "目标节点 ID（可先调用 game_list_nodes 获取）" },
+              ...baseProperties,
+            },
+            required: ["nodeId", ...baseRequired.filter((field) => field !== "nodeId")],
+          },
+        });
+      }
+
+      return { tools };
     });
-    const session = { server, transport };
+
+    server.setRequestHandler(CallToolRequestSchema, async (request) => {
+      const name = request.params.name;
+      const args = (request.params.arguments ?? {}) as Record<string, unknown>;
+
+      if (name === "game_list_nodes") {
+        const nodes = this.store.listNodes().map((node) => ({
+          id: node.id,
+          name: node.name,
+          platform: node.platform,
+          online: node.online,
+          lastSeenAt: node.lastSeenAt,
+          tools: node.tools.map((t) => ({
+            name: t.name,
+            mcpName: t.mcpName,
+            riskLevel: t.riskLevel,
+            requiresApproval: t.requiresApproval,
+          })),
+        }));
+        return this.asText({ nodes });
+      }
+
+      if (name === "game_get_task") {
+        const taskId = typeof args.taskId === "string" ? args.taskId : "";
+        const task = this.store.getTask(taskId);
+        if (!task) {
+          return this.asText({ error: `找不到任务 ${taskId}` }, true);
+        }
+        return this.asText({ task });
+      }
+
+      const nodeId = typeof args.nodeId === "string" ? args.nodeId : "";
+      if (!nodeId) {
+        return this.asText({ error: "缺少必填参数 nodeId，请先调用 game_list_nodes 获取节点 ID" }, true);
+      }
+
+      const descriptor = this.orchestrator.listAllTools().find((t) => t.mcpName === name || t.name === name);
+      if (!descriptor) {
+        return this.asText({ error: `未知工具：${name}` }, true);
+      }
+
+      const { nodeId: _ignored, ...toolInput } = args;
+      try {
+        const response = await this.orchestrator.submitTool(
+          nodeId,
+          descriptor.name,
+          toolInput,
+          "mcp",
+          { waitForResult: isReadOnlyTool(descriptor) },
+        );
+        return this.asText(response, response.task.status === "failed" || response.task.status === "timed-out");
+      } catch (error) {
+        return this.asText({ error: error instanceof Error ? error.message : String(error) }, true);
+      }
+    });
+
+    const transport = new StreamableHTTPServerTransport({
+      sessionIdGenerator: () => randomUUID(),
+      onsessioninitialized: (id) => {
+        this.sessions.set(id, { server, transport });
+      },
+    });
     transport.onclose = () => {
       if (transport.sessionId) this.sessions.delete(transport.sessionId);
     };
 
-    server.registerTool("game_list_nodes", {
-      description: "列出已注册的游戏服务器节点及在线状态。",
-      inputSchema: {},
-    }, async () => this.text(await this.listNodes()));
-
-    server.registerTool("paper_list_versions", {
-      description: "列出 Paper 可用的 Minecraft 版本。",
-      inputSchema: { nodeId: z.string().min(1) },
-    }, async ({ nodeId }) => this.invoke(nodeId, "paper.versions.list", {}));
-
-    server.registerTool("paper_list_instances", {
-      description: "列出指定节点上的 Paper 实例。",
-      inputSchema: { nodeId: z.string().min(1) },
-    }, async ({ nodeId }) => this.invoke(nodeId, "paper.instances.list", {}));
-
-    server.registerTool("paper_check_environment", {
-      description: "检查指定节点的 Java 是否满足 Minecraft 版本要求。",
-      inputSchema: { nodeId: z.string().min(1), minecraftVersion: z.string().min(1) },
-    }, async ({ nodeId, minecraftVersion }) => this.invoke(nodeId, "paper.environment.check", { minecraftVersion }));
-
-    server.registerTool("paper_create_instance", {
-      description: "创建 Paper 实例。必须设置 eulaAccepted=true；创建任务需要用户在控制中心批准。",
-      inputSchema: {
-        nodeId: z.string().min(1),
-        instanceId: z.string().min(1).max(48),
-        minecraftVersion: z.string().min(1),
-        port: z.number().int().min(1024).max(65535),
-        minRamMb: z.number().int().min(512),
-        maxRamMb: z.number().int().min(1024),
-        eulaAccepted: z.literal(true),
-      },
-    }, async ({ nodeId, ...input }) => this.invoke(nodeId, "paper.instance.create", input));
-
-    server.registerTool("paper_start_instance", {
-      description: "启动 Paper 实例。此操作需要用户在控制中心批准。",
-      inputSchema: { nodeId: z.string().min(1), instanceId: z.string().min(1) },
-    }, async ({ nodeId, instanceId }) => this.invoke(nodeId, "paper.instance.start", { instanceId }));
-
-    server.registerTool("paper_check_health", {
-      description: "检查 Paper 进程和监听端口的健康状态。",
-      inputSchema: { nodeId: z.string().min(1), instanceId: z.string().min(1) },
-    }, async ({ nodeId, instanceId }) => this.invoke(nodeId, "paper.instance.health", { instanceId }));
-
-    server.registerTool("paper_stop_instance", {
-      description: "停止 Paper 实例。此操作需要用户在控制中心批准。",
-      inputSchema: { nodeId: z.string().min(1), instanceId: z.string().min(1) },
-    }, async ({ nodeId, instanceId }) => this.invoke(nodeId, "paper.instance.stop", { instanceId }));
-
-    return session;
+    await server.connect(transport);
+    return { server, transport };
   }
 
-  private async invoke(nodeId: string, toolName: ToolName, input: unknown) {
-    return this.text(await this.submit(nodeId, toolName, input, "dsh"));
-  }
-
-  private text(value: unknown) {
-    return { content: [{ type: "text" as const, text: JSON.stringify(value) }] };
+  private asText(value: unknown, isError = false) {
+    return {
+      content: [{ type: "text" as const, text: JSON.stringify(value) }],
+      ...(isError ? { isError: true } : {}),
+    };
   }
 }

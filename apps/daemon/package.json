@@ -1,5 +1,5 @@
 {
-  "name": "@ai-game-server/daemon",
+  "name": "@dsh-ai-game-server/daemon",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -8,6 +8,7 @@
     "start": "tsx src/main.ts"
   },
   "dependencies": {
-    "@ai-game-server/daemon-runtime": "workspace:*"
+    "@dsh-ai-game-server/daemon-runtime": "workspace:*",
+    "@dsh-ai-game-server/minecraft": "workspace:*"
   }
 }

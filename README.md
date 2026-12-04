@@ -1,48 +1,41 @@
-# AI 游戏服务器自动化平台
+# DSH AI 游戏服务器自动化平台 (`dsh-ai-game-server`)
 
-全新独立的 TypeScript + React + pnpm monorepo。第一阶段目标是在本机打通控制中心、Daemon、Paper 工具和 DSH 工具调用。
+独立、模块化、纯本地存储的游戏服务器自动化运维底座。通过标准 MCP（Streamable HTTP）对接外部官方 **DSH（DeepSeek Harness，支持本机、1Panel、宝塔部署）**，让 AI（大肥鱼）在严格安全边界下协助完成开服、读日志排障、配置维护与运维审计。
 
-当前状态：工程正在实现中。明确标为“计划”的能力尚不可用。
+## 核心特点
 
-## 环境
+- **业务与 AI 基座彻底解耦**：控制中心不内嵌托管 DSH，官方 DSH 自由升级不影响业务模块；游戏进程由宿主机独立 Daemon 托管，DSH 或面板重启不掉线。
+- **插件化游戏模块**：Daemon 基于 Cordis 构建，新游戏模块只需在 `packages/games/<game>` 中作为插件挂载即可自动被网页与 MCP 发现。
+- **Minecraft 全分类抽象**：内置原版端（`vanilla`）、插件端（`plugin`）、模组端（`modded`）、混合端（`hybrid`）、群组端（`proxy`）统一模型；首期实装并验证 `paper`（Fill v3 + 流式 SHA-256）。
+- **纯本地存储**：控制中心状态使用 Node 24 内置 `node:sqlite` 存在 `data/control.db`，实例数据存在 `data/instances/`。
+- **安全红线**：无通用 shell、无宿主机任意文件读写、无 Docker Socket；只读工具自动执行返回结果，变更工具落库审批与审计；Minecraft 创建强制显式 EULA 确认。
 
-- Node.js 24.9 或更新版本（DSH 0.2.2-rc.5 的要求）
+## 环境要求
+
+- Node.js >= 24.9.0（使用内置 `node:sqlite`）
 - pnpm 11
-- Java：按选择的 Paper / Minecraft 版本匹配
-- DSH：通过官方 TypeScript SDK 独立运行，使用项目专用 DSH Home
+- Java：按所选 Minecraft 版本动态检测
 
-## 启动
-
-PowerShell 中执行 pnpm install、pnpm dev。默认仅监听 127.0.0.1，不要把控制中心端口直接暴露到公网。
-
-也可以双击项目根目录的 `启动游戏服务器.bat` 打开菜单，主要逻辑在 `scripts/launcher.ps1`。依赖安装使用锁文件，并复用已有依赖；启动前会避开已占用的本地端口。GitHub 推送/拉取会先确认，拉取只允许无本地改动时快进更新，不会强制覆盖。当前仓库是空仓库，第一次需要先用菜单推送建立源码。
-
-## DSH 模型配置
-
-项目使用独立的 `data/dsh-home`，不会读取或修改用户原有 DSH 配置。在另一个 PowerShell 窗口中从项目根目录运行：
+## 快速启动
 
 ```powershell
-$env:DSH_HOME = Join-Path $PWD 'data\dsh-home'
-pnpm --filter @ai-game-server/dsh-adapter exec dsh --profile web --no-open
+pnpm install
+pnpm dev
 ```
 
-在打开的 DSH 页面配置模型后，返回控制中心开始对话。首次对话会由官方 SDK 启动 DSH `sdk` Profile；当前尚未配置的模型凭据不会由项目自动生成。
+默认仅监听 `127.0.0.1:4310`（控制中心）和 `127.0.0.1:5173`（开发界面）。也可以双击根目录的 `启动游戏服务器.bat`。
 
-## 目录
+## 接入外部官方 DSH（本机 / 1Panel / 宝塔）
 
-- apps/control-center：控制中心装配入口。
-- apps/daemon：Daemon 装配入口。
-- packages/contracts/core：各端共享类型与输入校验。
-- packages/control/api：节点、任务、审批、事件、业务 API 与 MCP 端点。
-- packages/execution/daemon：Cordis 宿主、节点注册与受控工具执行。
-- packages/games/minecraft-paper：Paper 版本解析、下载、实例与健康检查。
-- packages/ai/dsh-adapter：官方 DSH SDK、Profile patch 与 MCP 桥。
-- packages/ui/control-center：React 管理界面。
+在控制中心界面或通过 `GET /api/mcp/config` 获取 MCP 地址、Bearer Token 和生成的安全 `cordis.patch.yml`，将其挂载到你的官方 DSH Profile 即可让大肥鱼直接调用本机/多节点游戏工具。
 
-## 安全边界
+## 目录结构
 
-AI 不获得通用 shell、宿主机任意文件权限或 Docker Socket 权限。游戏操作走类型化工具；变更任务需要审批；创建 Paper 实例还要求用户明确确认 EULA。远程连接应由 Daemon 主动建立，并使用 TLS 与独立令牌。
-
-## 尚未实现
-
-SteamCMD、Windows Service、Linux systemd、Docker / Compose、1Panel、宝塔、插件/模组开发流水线、无人值守自动修复仍在后续阶段。本机 Windows 测试不等于已验证 Windows Server、Linux 或面板部署。
+- `apps/control-center`：控制中心装配入口。
+- `apps/daemon`：宿主机 Daemon 装配入口（挂载游戏插件）。
+- `packages/contracts/core`：通用工具契约、风险分级、强类型 WS 协议与领域模型。
+- `packages/execution/daemon`：Cordis 插件宿主、工具注册表与控制中心链路。
+- `packages/games/minecraft`：通用 Minecraft 运行时、五大类核心注册表与 Paper 核心实现。
+- `packages/control/api`：`node:sqlite` 持久化、任务与审批编排、动态 MCP Server、REST/SSE。
+- `packages/ai/dsh-adapter`：面向外部官方 DSH 的安全 Profile Patch 生成器与接入工具。
+- `packages/ui/control-center`：React 轻量管理控制台。

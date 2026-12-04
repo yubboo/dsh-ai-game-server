@@ -1,5 +1,5 @@
 {
-  "name": "@ai-game-server/control-center",
+  "name": "@dsh-ai-game-server/control-center",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -8,6 +8,6 @@
     "start": "tsx src/main.ts"
   },
   "dependencies": {
-    "@ai-game-server/control-api": "workspace:*"
+    "@dsh-ai-game-server/control-api": "workspace:*"
   }
 }

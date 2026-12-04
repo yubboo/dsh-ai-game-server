@@ -1,12 +1,10 @@
 {
-  "name": "@ai-game-server/dsh-adapter",
+  "name": "@dsh-ai-game-server/dsh-adapter",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "exports": "./src/index.ts",
   "dependencies": {
-    "@deepseek-ai/dsh": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-sdk-client": "0.2.2-rc.5",
-    "@ai-game-server/contracts-core": "workspace:*"
+    "@dsh-ai-game-server/contracts-core": "workspace:*"
   }
 }

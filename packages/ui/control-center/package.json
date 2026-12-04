@@ -1,5 +1,5 @@
 {
-  "name": "@ai-game-server/ui-control-center",
+  "name": "@dsh-ai-game-server/ui-control-center",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -9,7 +9,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@ai-game-server/contracts-core": "workspace:*",
+    "@dsh-ai-game-server/contracts-core": "workspace:*",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
@@ -17,7 +17,7 @@
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.1",
-    "vite": "8.4.1",
-    "typescript": "7.0.2"
+    "typescript": "7.0.2",
+    "vite": "8.4.1"
   }
 }
