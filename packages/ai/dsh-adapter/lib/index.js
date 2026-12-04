@@ -27230,7 +27230,135 @@ var instanceIdSchema = external_exports.string().min(1).max(48).regex(/^[a-zA-Z0
 var coreIdSchema = external_exports.string().min(1).max(32).regex(/^[a-z][a-z0-9-]*$/);
 var versionSchema = external_exports.string().min(1).max(32).regex(/^[0-9A-Za-z][0-9A-Za-z.-]*$/);
 
+// packages/ai/dsh-adapter/src/update-checker.ts
+var USER_AGENT2 = "dsh-ai-game-server/0.1.0 (GitHub update checker)";
+function normalizeVersion(raw) {
+  return raw.trim().replace(/^v/i, "");
+}
+function compareSemver(a, b) {
+  const parse3 = (v) => {
+    const clean = normalizeVersion(v);
+    const [corePart = "0.0.0", prePart] = clean.split("-", 2);
+    const nums = corePart.split(".").map((n) => Number.parseInt(n, 10) || 0);
+    return {
+      major: nums[0] ?? 0,
+      minor: nums[1] ?? 0,
+      patch: nums[2] ?? 0,
+      pre: prePart ?? ""
+    };
+  };
+  const pa = parse3(a);
+  const pb = parse3(b);
+  if (pa.major !== pb.major) return pa.major > pb.major ? 1 : -1;
+  if (pa.minor !== pb.minor) return pa.minor > pb.minor ? 1 : -1;
+  if (pa.patch !== pb.patch) return pa.patch > pb.patch ? 1 : -1;
+  if (!pa.pre && pb.pre) return 1;
+  if (pa.pre && !pb.pre) return -1;
+  if (pa.pre !== pb.pre) return pa.pre > pb.pre ? 1 : -1;
+  return 0;
+}
+var GitHubUpdateChecker = class {
+  constructor(options) {
+    this.options = options;
+    this.owner = options.owner ?? "yubboo";
+    this.repo = options.repo ?? "dsh-ai-game-server";
+    this.branch = options.branch ?? "main";
+    this.fetcher = options.fetcher ?? fetch;
+    this.cacheTtlMs = options.cacheTtlMs ?? 5 * 6e4;
+  }
+  options;
+  owner;
+  repo;
+  branch;
+  fetcher;
+  cacheTtlMs;
+  cached;
+  async check(force = false) {
+    const now = Date.now();
+    if (!force && this.cached && now < this.cached.expiresAt) {
+      return this.cached.status;
+    }
+    const repoUrl = `https://github.com/${this.owner}/${this.repo}`;
+    const installSpec = repoUrl;
+    const currentVersion = normalizeVersion(this.options.currentVersion);
+    const checkedAt = (/* @__PURE__ */ new Date()).toISOString();
+    try {
+      const relRes = await this.fetcher(
+        `https://api.github.com/repos/${this.owner}/${this.repo}/releases/latest`,
+        {
+          headers: {
+            "User-Agent": USER_AGENT2,
+            Accept: "application/vnd.github+json"
+          },
+          signal: AbortSignal.timeout(8e3)
+        }
+      );
+      if (relRes.ok) {
+        const rel = await relRes.json();
+        if (rel.tag_name) {
+          const latestVersion = normalizeVersion(rel.tag_name);
+          const status = {
+            currentVersion,
+            latestVersion,
+            updateAvailable: compareSemver(latestVersion, currentVersion) > 0,
+            checkedAt,
+            source: "github-release",
+            repoUrl,
+            releaseUrl: rel.html_url || `${repoUrl}/releases`,
+            installSpec,
+            ...rel.body ? { releaseNotes: rel.body.slice(0, 600) } : {}
+          };
+          this.cached = { status, expiresAt: now + this.cacheTtlMs };
+          return status;
+        }
+      }
+    } catch {
+    }
+    try {
+      const pkgRes = await this.fetcher(
+        `https://raw.githubusercontent.com/${this.owner}/${this.repo}/${this.branch}/package.json`,
+        {
+          headers: { "User-Agent": USER_AGENT2, Accept: "application/json" },
+          signal: AbortSignal.timeout(8e3)
+        }
+      );
+      if (pkgRes.ok) {
+        const pkg = await pkgRes.json();
+        if (pkg.version) {
+          const latestVersion = normalizeVersion(pkg.version);
+          const status = {
+            currentVersion,
+            latestVersion,
+            updateAvailable: compareSemver(latestVersion, currentVersion) > 0,
+            checkedAt,
+            source: "github-main",
+            repoUrl,
+            releaseUrl: `${repoUrl}/commits/${this.branch}`,
+            installSpec
+          };
+          this.cached = { status, expiresAt: now + this.cacheTtlMs };
+          return status;
+        }
+      }
+      throw new Error(`GitHub \u8FD4\u56DE HTTP ${pkgRes.status}`);
+    } catch (error62) {
+      return {
+        currentVersion,
+        latestVersion: null,
+        updateAvailable: false,
+        checkedAt,
+        source: "error",
+        repoUrl,
+        releaseUrl: repoUrl,
+        installSpec,
+        error: error62 instanceof Error ? error62.message : String(error62)
+      };
+    }
+  }
+};
+
 // packages/ai/dsh-adapter/src/host.ts
+var PLUGIN_VERSION = "0.1.0";
 var name = "dsh-ai-game-server";
 var inject = {
   required: ["tools"],
@@ -27284,6 +27412,7 @@ function apply(ctx, config2 = {}) {
   const defaultBase = ctx.homePaths?.home ? join3(ctx.homePaths.home, "game-servers") : join3(homedir(), ".dsh", "game-servers");
   const instancesDir = config2.instancesDir?.trim() || process.env.DSH_GAME_INSTANCES_DIR || defaultBase;
   const recentLogs = [];
+  const updateChecker = new GitHubUpdateChecker({ currentVersion: PLUGIN_VERSION });
   const runtime = new MinecraftRuntime(instancesDir, {
     onLog: (instanceId, line, level) => {
       recentLogs.push({ at: (/* @__PURE__ */ new Date()).toISOString(), instanceId, level, line });
@@ -27473,6 +27602,23 @@ function apply(ctx, config2 = {}) {
           const args = external_exports.object({ instanceId: external_exports.string().min(1), relativePath: external_exports.string().min(1) }).parse(raw ?? {});
           return asJsonString(await runtime.readInstanceFile(args.instanceId, args.relativePath));
         }
+      },
+      {
+        name: "game_plugin_check_update",
+        description: "\u68C0\u67E5 dsh-ai-game-server \u63D2\u4EF6\u5728 GitHub \u4ED3\u5E93\u4E0A\u662F\u5426\u6709\u65B0\u7248\u672C\u53EF\u66F4\u65B0\u3002",
+        parameters: {
+          type: "object",
+          properties: {
+            force: { type: "boolean", description: "\u662F\u5426\u8DF3\u8FC7\u7F13\u5B58\u5F3A\u5236\u91CD\u65B0\u68C0\u67E5\uFF0C\u9ED8\u8BA4 false" }
+          }
+        },
+        timeoutMs: 15e3,
+        isConcurrencySafe: () => true,
+        output: jsonOutput(),
+        execute: async (raw) => {
+          const args = raw ?? {};
+          return asJsonString(await updateChecker.check(Boolean(args.force)));
+        }
       }
     ];
     for (const def of tools) {
@@ -27524,11 +27670,17 @@ function apply(ctx, config2 = {}) {
             if (req.method === "GET" && subPath === "/state") {
               const instances = await runtime.listInstances();
               sendJson(res, 200, {
+                pluginVersion: PLUGIN_VERSION,
                 instancesDir,
                 cores: runtime.listCores(true),
                 instances,
                 logs: recentLogs.slice(-100)
               });
+              return;
+            }
+            if (req.method === "GET" && subPath === "/update-check") {
+              const force = url2.searchParams.get("force") === "1" || url2.searchParams.get("force") === "true";
+              sendJson(res, 200, await updateChecker.check(force));
               return;
             }
             if (req.method === "POST" && subPath === "/env-check") {

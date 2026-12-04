@@ -39,7 +39,8 @@
   "scripts": {
     "dev": "pnpm --parallel --filter @dsh-ai-game-server/control-center --filter @dsh-ai-game-server/daemon --filter @dsh-ai-game-server/ui-control-center dev",
     "serve": "pnpm --parallel --filter @dsh-ai-game-server/control-center --filter @dsh-ai-game-server/daemon start",
-    "build:plugin": "node scripts/build-dsh-plugin.mjs",
+    "build:plugin": "tsx scripts/build-dsh-plugin.ts",
+    "pack:npm": "tsx scripts/pack-npm.ts",
     "build": "pnpm typecheck && pnpm build:plugin && pnpm --filter @dsh-ai-game-server/ui-control-center build",
     "typecheck": "tsc --noEmit && pnpm --filter @dsh-ai-game-server/ui-control-center typecheck",
     "test": "vitest run"

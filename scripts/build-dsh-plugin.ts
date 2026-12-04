@@ -4,11 +4,10 @@ import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-
 const hostEntry = resolve(rootDir, "packages/ai/dsh-adapter/src/host.ts");
 const clientEntry = resolve(rootDir, "packages/ai/dsh-adapter/src/client.tsx");
 
-async function buildHost(outFile) {
+async function buildHost(outFile: string): Promise<void> {
   await mkdir(dirname(outFile), { recursive: true });
   await esbuild.build({
     entryPoints: [hostEntry],
@@ -23,7 +22,7 @@ async function buildHost(outFile) {
   });
 }
 
-async function buildClient(outFile, packageId) {
+async function buildClient(outFile: string, packageId: string): Promise<void> {
   await mkdir(dirname(outFile), { recursive: true });
   const result = await esbuild.build({
     entryPoints: [clientEntry],
@@ -38,17 +37,17 @@ async function buildClient(outFile, packageId) {
     minify: false,
   });
 
-  const cjsCode = result.outputFiles[0].text;
+  const cjsCode = result.outputFiles[0]?.text ?? "";
   const wrapped = [
-    `window.__ModuleLoader__.load({`,
+    "window.__ModuleLoader__.load({",
     `  id: ${JSON.stringify(packageId)},`,
-    `  factory: (require) => {`,
-    `    var module = { exports: {} };`,
-    `    var exports = module.exports;`,
+    "  factory: (require) => {",
+    "    var module = { exports: {} };",
+    "    var exports = module.exports;",
     cjsCode,
-    `    return module.exports;`,
-    `  }`,
-    `});`,
+    "    return module.exports;",
+    "  }",
+    "});",
     "",
   ].join("\n");
 
@@ -62,4 +61,4 @@ await Promise.all([
   buildClient(resolve(rootDir, "packages/ai/dsh-adapter/lib/client.js"), "@dsh-ai-game-server/dsh-adapter"),
 ]);
 
-console.log("DSH 原生插件构建完成：lib/index.js + lib/client.js");
+console.log("DSH 原生插件构建完成（TS -> lib/index.js + lib/client.js）");

@@ -3,6 +3,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import { MinecraftRuntime } from "@dsh-ai-game-server/minecraft";
+import { GitHubUpdateChecker } from "./update-checker.js";
+
+const PLUGIN_VERSION = "0.1.0";
 
 /**
  * 极薄的 DSH 原生宿主插件接口声明（不强依赖 DSH 运行时包，兼容官方 DSH 升级）。
@@ -119,6 +122,7 @@ export function apply(ctx: DshContext, config: DshGameServerConfig = {}): void {
   const instancesDir = config.instancesDir?.trim() || process.env.DSH_GAME_INSTANCES_DIR || defaultBase;
 
   const recentLogs: Array<{ at: string; instanceId: string; level: string; line: string }> = [];
+  const updateChecker = new GitHubUpdateChecker({ currentVersion: PLUGIN_VERSION });
   const runtime = new MinecraftRuntime(instancesDir, {
     onLog: (instanceId, line, level) => {
       recentLogs.push({ at: new Date().toISOString(), instanceId, level, line });
@@ -315,6 +319,23 @@ export function apply(ctx: DshContext, config: DshGameServerConfig = {}): void {
           return asJsonString(await runtime.readInstanceFile(args.instanceId, args.relativePath));
         },
       },
+      {
+        name: "game_plugin_check_update",
+        description: "检查 dsh-ai-game-server 插件在 GitHub 仓库上是否有新版本可更新。",
+        parameters: {
+          type: "object",
+          properties: {
+            force: { type: "boolean", description: "是否跳过缓存强制重新检查，默认 false" },
+          },
+        },
+        timeoutMs: 15_000,
+        isConcurrencySafe: () => true,
+        output: jsonOutput(),
+        execute: async (raw) => {
+          const args = (raw ?? {}) as { force?: boolean };
+          return asJsonString(await updateChecker.check(Boolean(args.force)));
+        },
+      },
     ];
 
     for (const def of tools) {
@@ -371,11 +392,17 @@ export function apply(ctx: DshContext, config: DshGameServerConfig = {}): void {
               if (req.method === "GET" && subPath === "/state") {
                 const instances = await runtime.listInstances();
                 sendJson(res, 200, {
+                  pluginVersion: PLUGIN_VERSION,
                   instancesDir,
                   cores: runtime.listCores(true),
                   instances,
                   logs: recentLogs.slice(-100),
                 });
+                return;
+              }
+              if (req.method === "GET" && subPath === "/update-check") {
+                const force = url.searchParams.get("force") === "1" || url.searchParams.get("force") === "true";
+                sendJson(res, 200, await updateChecker.check(force));
                 return;
               }
               if (req.method === "POST" && subPath === "/env-check") {

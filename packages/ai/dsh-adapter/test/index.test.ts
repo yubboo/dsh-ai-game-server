@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { createDshMcpPatch } from "../src/index.js";
+import { compareSemver, GitHubUpdateChecker } from "../src/update-checker.js";
 
 const pkgRoot = fileURLToPath(new URL("..", import.meta.url));
 const repoRoot = fileURLToPath(new URL("../../../..", import.meta.url));
@@ -44,7 +45,38 @@ describe("dsh native plugin & bundle", () => {
       expect(clientBundle).toContain(`window.__ModuleLoader__.load`);
       expect(clientBundle).toContain(JSON.stringify(pkg.name));
       expect(clientBundle).toContain("sidebar.right.pane.tab");
+      expect(clientBundle).toContain("plugins.detail.section");
     }
+  });
+
+  it("compares semver and detects updates from GitHub releases or main package.json", async () => {
+    expect(compareSemver("0.2.0", "0.1.0")).toBeGreaterThan(0);
+    expect(compareSemver("0.1.0", "0.1.0")).toBe(0);
+    expect(compareSemver("0.1.0-rc.1", "0.1.0")).toBeLessThan(0);
+
+    const checkerFromRelease = new GitHubUpdateChecker({
+      currentVersion: "0.1.0",
+      fetcher: async () =>
+        new Response(JSON.stringify({ tag_name: "v0.2.0", html_url: "https://github.com/yubboo/dsh-ai-game-server/releases/tag/v0.2.0" }), {
+          status: 200,
+        }),
+    });
+    const relStatus = await checkerFromRelease.check(true);
+    expect(relStatus.updateAvailable).toBe(true);
+    expect(relStatus.latestVersion).toBe("0.2.0");
+    expect(relStatus.source).toBe("github-release");
+
+    const checkerFromMain = new GitHubUpdateChecker({
+      currentVersion: "0.1.0",
+      fetcher: async (url) => {
+        if (String(url).includes("/releases/latest")) return new Response("not found", { status: 404 });
+        return new Response(JSON.stringify({ version: "0.1.1" }), { status: 200 });
+      },
+    });
+    const mainStatus = await checkerFromMain.check(true);
+    expect(mainStatus.updateAvailable).toBe(true);
+    expect(mainStatus.latestVersion).toBe("0.1.1");
+    expect(mainStatus.source).toBe("github-main");
   });
 
   it("loads built lib/index.js, registers 10 native tools, enforces EULA & DSH approval, and mounts webServer route", async () => {
@@ -85,7 +117,8 @@ describe("dsh native plugin & bundle", () => {
     expect(registeredTools.map((t) => t.name)).toContain("minecraft_cores_list");
     expect(registeredTools.map((t) => t.name)).toContain("minecraft_logs_tail");
     expect(registeredTools.map((t) => t.name)).toContain("minecraft_files_read");
-    expect(registeredTools.length).toBe(10);
+    expect(registeredTools.map((t) => t.name)).toContain("game_plugin_check_update");
+    expect(registeredTools.length).toBe(11);
     expect(registeredRoutes).toHaveLength(1);
     expect(registeredRoutes[0]).toMatchObject({ kind: "prefix", path: "/api/dsh-game-server" });
 

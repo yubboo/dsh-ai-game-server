@@ -26,11 +26,60 @@ interface LogRow {
   line: string;
 }
 
+interface UpdateStatus {
+  currentVersion: string;
+  latestVersion: string | null;
+  updateAvailable: boolean;
+  checkedAt: string;
+  source: "github-release" | "github-main" | "error";
+  repoUrl: string;
+  releaseUrl: string;
+  installSpec: string;
+  releaseNotes?: string;
+  error?: string;
+}
+
 interface StateReply {
+  pluginVersion?: string;
   instancesDir: string;
   cores: CoreInfo[];
   instances: InstanceInfo[];
   logs: LogRow[];
+}
+
+const OWN_PACKAGE_NAMES = new Set(["dsh-ai-game-server", "@dsh-ai-game-server/dsh-adapter"]);
+
+function isOwnBundleSubject(subject: unknown): boolean {
+  if (!subject || typeof subject !== "object") return false;
+  const s = subject as { kind?: string; pkg?: { name?: string }; id?: string };
+  if (s.kind === "bundle" && s.pkg?.name && OWN_PACKAGE_NAMES.has(s.pkg.name)) return true;
+  if (s.kind === "row" && s.pkg?.name && OWN_PACKAGE_NAMES.has(s.pkg.name)) return true;
+  return false;
+}
+
+function usePluginUpdateStatus() {
+  const [status, setStatus] = useState<UpdateStatus | null>(null);
+  const [checking, setChecking] = useState(false);
+
+  const check = useCallback(async (force = false) => {
+    setChecking(true);
+    try {
+      const res = await fetch(`/api/dsh-game-server/update-check${force ? "?force=1" : ""}`);
+      if (!res.ok) return;
+      const data = (await res.json()) as UpdateStatus;
+      setStatus(data);
+    } catch {
+      // Ignore offline/network errors silently in background badge
+    } finally {
+      setChecking(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void check(false);
+  }, [check]);
+
+  return { status, checking, check };
 }
 
 const CATEGORY_ZH: Record<string, string> = {
@@ -153,6 +202,7 @@ function GameServerPanel() {
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [selectedLogs, setSelectedLogs] = useState<string[]>([]);
+  const { status: updateStatus, checking: checkingUpdate, check: checkUpdate } = usePluginUpdateStatus();
 
   const loadState = useCallback(async () => {
     try {
@@ -246,14 +296,29 @@ function GameServerPanel() {
     <div className="dgs-wrap">
       <div className="dgs-card">
         <div className="dgs-head">
-          <h3 className="dgs-title">游戏服务器控制面板（DSH 原生集成）</h3>
-          <button type="button" className="dgs-btn" onClick={() => void loadState()} disabled={busy}>
-            刷新
-          </button>
+          <h3 className="dgs-title">
+            游戏服务器控制面板{state?.pluginVersion ? ` v${state.pluginVersion}` : ""}
+          </h3>
+          <div className="dgs-row">
+            <button type="button" className="dgs-btn" onClick={() => void checkUpdate(true)} disabled={checkingUpdate}>
+              {checkingUpdate ? "检查中..." : "检查更新"}
+            </button>
+            <button type="button" className="dgs-btn" onClick={() => void loadState()} disabled={busy}>
+              刷新
+            </button>
+          </div>
         </div>
         <div className="dgs-muted">
           本地存储目录：{state?.instancesDir ?? "加载中..."} · 直接在左侧对话让大肥鱼查环境、开服、读日志排障
         </div>
+        {updateStatus?.updateAvailable && updateStatus.latestVersion && (
+          <div className="dgs-banner ok" style={{ marginTop: 8 }}>
+            发现新版本 <strong>v{updateStatus.latestVersion}</strong>（当前 v{updateStatus.currentVersion}）·{" "}
+            <a href={updateStatus.releaseUrl} target="_blank" rel="noreferrer">
+              查看 GitHub 更新
+            </a>
+          </div>
+        )}
       </div>
 
       {error && <div className="dgs-banner err">{error}</div>}
@@ -383,7 +448,99 @@ function GameServerPanel() {
   );
 }
 
+function PluginDetailUpdateBadge({ subject }: { subject?: unknown }) {
+  ensurePanelCss();
+  const { status } = usePluginUpdateStatus();
+  if (!isOwnBundleSubject(subject) || !status?.updateAvailable || !status.latestVersion) {
+    return null;
+  }
+  return (
+    <span className="dgs-chip ready" style={{ marginLeft: 8 }}>
+      可更新到 v{status.latestVersion}
+    </span>
+  );
+}
+
+function PluginDetailVersionSection({ subject }: { subject?: unknown }) {
+  ensurePanelCss();
+  const { status, checking, check } = usePluginUpdateStatus();
+  const [copied, setCopied] = useState(false);
+
+  if (!isOwnBundleSubject(subject)) return null;
+
+  const hhmm = status?.checkedAt ? status.checkedAt.slice(11, 16) : "--:--";
+  const copyInstallUrl = async () => {
+    if (!status?.installSpec) return;
+    try {
+      await navigator.clipboard.writeText(status.installSpec);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Ignore clipboard permission errors
+    }
+  };
+
+  return (
+    <div style={{ marginTop: 16 }}>
+      <div className="dgs-head" style={{ marginBottom: 8 }}>
+        <span style={{ fontWeight: 600, fontSize: 13 }}>版本（GitHub 自动检查）</span>
+        <button type="button" className="dgs-btn" disabled={checking} onClick={() => void check(true)}>
+          {checking ? "检查中..." : "重新检查"}
+        </button>
+      </div>
+      <div className="dgs-card">
+        {!status ? (
+          <div className="dgs-muted">正在检查 GitHub 最新版本...</div>
+        ) : status.source === "error" ? (
+          <div className="dgs-muted">
+            检查失败：{status.error ?? "无法连接 GitHub"}（当前版本 v{status.currentVersion}）
+          </div>
+        ) : status.updateAvailable && status.latestVersion ? (
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <div className="dgs-head" style={{ marginBottom: 0 }}>
+              <div>
+                <strong>可更新到 v{status.latestVersion}</strong>
+                <div className="dgs-muted">
+                  当前已安装 v{status.currentVersion} · 检查于 {hhmm} · 来源 GitHub
+                </div>
+              </div>
+              <div className="dgs-row">
+                <button type="button" className="dgs-btn" onClick={() => void copyInstallUrl()}>
+                  {copied ? "已复制地址" : "复制安装地址"}
+                </button>
+                <a className="dgs-btn" href={status.releaseUrl} target="_blank" rel="noreferrer" style={{ textDecoration: "none" }}>
+                  查看更新
+                </a>
+              </div>
+            </div>
+            <div className="dgs-muted">
+              更新方式：点击右上角「卸载」后，在「添加插件」中粘贴 {status.installSpec} 即可升级到最新版本。
+            </div>
+          </div>
+        ) : (
+          <div className="dgs-head" style={{ marginBottom: 0 }}>
+            <div>
+              <strong style={{ color: "#22c55e" }}>✔ 已是最新版本（v{status.currentVersion}）</strong>
+              <div className="dgs-muted">
+                上次检查于 {hhmm} · 来源 GitHub ({status.source === "github-release" ? "Release" : "main 分支"})
+              </div>
+            </div>
+            <a className="dgs-btn" href={status.repoUrl} target="_blank" rel="noreferrer" style={{ textDecoration: "none" }}>
+              查看仓库
+            </a>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 interface ClientContext {
+  sidebarRight?: {
+    openTab?: (kind: string, options?: Record<string, unknown>) => void;
+    commandTarget?: (el: unknown) => unknown;
+    openTabFromTarget?: (kind: string, target: unknown) => void;
+  };
   sidebarRightTabs: {
     register: (def: {
       id: string;
@@ -401,7 +558,10 @@ interface ClientContext {
   };
   slots: {
     inject: (name: string, factory: () => () => void) => () => void;
-    register: (meta: { name: string; key: string }, component: typeof GameServerPanel) => () => void;
+    register: (
+      meta: { name: string; key?: string; id?: string },
+      component: (...args: any[]) => any,
+    ) => () => void;
   };
   effect: (cb: () => void | (() => void), label?: string) => void;
 }
@@ -443,6 +603,35 @@ export function apply(ctx: ClientContext): void {
         ),
       ),
     "dsh-ai-game-server:tab-body",
+  );
+
+  // 在 DSH 插件详情页注入 GitHub 自动版本检查卡片与更新标签
+  ctx.effect(
+    () =>
+      ctx.slots.inject("plugins.detail.badge", () =>
+        ctx.slots.register(
+          {
+            name: "plugins.detail.badge",
+            id: "dsh-ai-game-server-update-badge",
+          },
+          PluginDetailUpdateBadge,
+        ),
+      ),
+    "dsh-ai-game-server:detail-badge",
+  );
+
+  ctx.effect(
+    () =>
+      ctx.slots.inject("plugins.detail.section", () =>
+        ctx.slots.register(
+          {
+            name: "plugins.detail.section",
+            id: "dsh-ai-game-server-version-section",
+          },
+          PluginDetailVersionSection,
+        ),
+      ),
+    "dsh-ai-game-server:detail-section",
   );
 }
 

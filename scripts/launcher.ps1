@@ -413,6 +413,29 @@ function Run-QualityChecks {
     }
 }
 
+function Build-NpmPackage {
+    Assert-Toolchain
+    Write-Info "即将构建独立的 npm 插件包：dsh-ai-game-server（输出到 dist\ 目录，不会自动发布到公网）"
+    Write-Host "  ? 指定版本号（直接回车沿用 package.json 当前版本）: " -NoNewline -ForegroundColor Cyan
+    $ver = (Read-Host).Trim()
+
+    $previousPreference = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        if ($ver) {
+            & pnpm pack:npm -- --version $ver
+        }
+        else {
+            & pnpm pack:npm
+        }
+        if ($LASTEXITCODE -ne 0) { throw "创建 npm 包失败，退出代码：$LASTEXITCODE" }
+        Write-Ok "npm 包 dsh-ai-game-server 已生成至 dist\ 目录。"
+    }
+    finally {
+        $ErrorActionPreference = $previousPreference
+    }
+}
+
 function Show-DshInstallGuide {
     Write-Host ""
     Write-Host "  【 DSH（大肥鱼）插件安装与 MCP 接入信息 】" -ForegroundColor Magenta
@@ -604,19 +627,20 @@ while ($true) {
     Write-MenuItem "4" "停止后台服务" "(释放 $ControlPort 端口)" Yellow
     Write-MenuItem "5" "查看后台运行日志" "(data\logs\service.log 最近 40 行)" Gray
 
-    Write-SectionTitle "体检与 DSH 插件" Magenta
+    Write-SectionTitle "体检、打包与 DSH 插件" Magenta
     Write-MenuItem "6" "一键代码体检" "(test + typecheck + build)" Yellow
     Write-MenuItem "7" "查看 DSH（大肥鱼）插件安装地址与令牌" "(GitHub / 本地目录)" Magenta
+    Write-MenuItem "8" "一键创建 npm 包 (dsh-ai-game-server)" "(生成 dist\*.tgz 与独立发布目录)" Green
 
     Write-SectionTitle "GitHub 同步" Blue
-    Write-MenuItem "8" "一键提交并推送到 GitHub" "(不强制覆盖远端)" Blue
-    Write-MenuItem "9" "拉取 GitHub 最新源码" "(仅快进更新，保护本地改动)" Blue
+    Write-MenuItem "9" "一键提交并推送到 GitHub" "(不强制覆盖远端)" Blue
+    Write-MenuItem "10" "拉取 GitHub 最新源码" "(仅快进更新，保护本地改动)" Blue
 
     Write-Host ""
     Write-Host "    【0】" -NoNewline -ForegroundColor DarkGray
     Write-Host " 退出控制台（后台服务保持运行）" -ForegroundColor DarkGray
     Write-Host ""
-    Write-Host "  请输入选项 (0-9): " -NoNewline -ForegroundColor Cyan
+    Write-Host "  请输入选项 (0-10): " -NoNewline -ForegroundColor Cyan
     $choice = (Read-Host).Trim()
     Write-Host ""
 
@@ -629,10 +653,11 @@ while ($true) {
             "5" { Show-BackgroundLogs; Wait-ForContinue }
             "6" { Run-QualityChecks; Wait-ForContinue }
             "7" { Show-DshInstallGuide; Wait-ForContinue }
-            "8" { Push-ToGitHub; Wait-ForContinue }
-            "9" { Pull-FromGitHub; Wait-ForContinue }
+            "8" { Build-NpmPackage; Wait-ForContinue }
+            "9" { Push-ToGitHub; Wait-ForContinue }
+            "10" { Pull-FromGitHub; Wait-ForContinue }
             "0" { Write-Info "已退出控制台（后台服务如已启动将继续运行）。"; return }
-            default { Write-Warn "请输入 0 到 9 之间的数字。"; Wait-ForContinue }
+            default { Write-Warn "请输入 0 到 10 之间的数字。"; Wait-ForContinue }
         }
     }
     catch {
