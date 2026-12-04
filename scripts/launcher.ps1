@@ -82,7 +82,26 @@ function Write-MenuItem {
 
 # ─── 端口与进程管理 ─────────────────────────────────────────────
 
+function Test-PortListeningFast {
+    param([int]$Port)
+    try {
+        $listeners = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
+        foreach ($ep in $listeners) {
+            if ($ep.Port -eq $Port) { return $true }
+        }
+        return $false
+    }
+    catch {
+        return $false
+    }
+}
+
 function Test-ControlCenterAlive {
+    # 先用内存级系统监听表秒级判定端口是否存在，避免任何网络超时卡顿
+    if (-not (Test-PortListeningFast -Port $ControlPort)) {
+        return $false
+    }
+
     try {
         $r = Invoke-WebRequest -Uri "http://127.0.0.1:$ControlPort/api/health" -UseBasicParsing -TimeoutSec 1
         if ($r.StatusCode -ne 200) { return $false }
@@ -161,64 +180,45 @@ function Stop-BackgroundServices {
 # ─── 环境探测 ───────────────────────────────────────────────────
 
 function Get-QuickEnvStatus {
-    $nodeVer = "未安装"
-    $nodeOk = $false
-    if (Get-Command node -ErrorAction SilentlyContinue) {
-        $raw = (& node --version 2>$null | Select-Object -First 1)
-        if ($raw) {
-            $nodeVer = $raw.Trim()
-            $parsed = $null
-            if ([version]::TryParse($nodeVer.TrimStart("v"), [ref]$parsed) -and $parsed -ge [version]"24.9.0") {
-                $nodeOk = $true
-            }
+    # 全部纯进程内文件/系统表读取（不拉起 node / pnpm / git 子进程），确保启动秒开
+    $pluginVer = "未知"
+    $pkgPath = Join-Path $ProjectRoot "package.json"
+    if (Test-Path -LiteralPath $pkgPath) {
+        try {
+            $pkgRaw = Get-Content -LiteralPath $pkgPath -Raw -Encoding UTF8
+            $m = [regex]::Match($pkgRaw, '"version"\s*:\s*"([^"]+)"')
+            if ($m.Success) { $pluginVer = "v" + $m.Groups[1].Value }
         }
-    }
-
-    $pnpmVer = "未安装"
-    $pnpmOk = $false
-    if (Get-Command pnpm -ErrorAction SilentlyContinue) {
-        $raw = (& pnpm --version 2>$null | Select-Object -First 1)
-        if ($raw) {
-            $pnpmVer = "v" + $raw.Trim()
-            if ($raw.Trim() -match "^11\.") { $pnpmOk = $true }
-        }
+        catch { }
     }
 
     $gitBranch = "未关联"
-    $dirtyCount = 0
-    if (Get-Command git -ErrorAction SilentlyContinue) {
-        $prev = $ErrorActionPreference
-        $ErrorActionPreference = "Continue"
+    $headPath = Join-Path $ProjectRoot ".git\HEAD"
+    if (Test-Path -LiteralPath $headPath) {
         try {
-            $brLines = @(& git -C $ProjectRoot rev-parse --abbrev-ref HEAD 2>$null)
-            if ($LASTEXITCODE -eq 0 -and $brLines.Count -gt 0 -and $brLines[0]) {
-                $gitBranch = "$($brLines[0])".Trim()
-                $st = @(& git -C $ProjectRoot status --porcelain 2>$null)
-                $dirtyCount = $st.Count
+            $headText = (Get-Content -LiteralPath $headPath -Raw -ErrorAction SilentlyContinue).Trim()
+            if ($headText -match "^ref:\s*refs/heads/(.+)$") {
+                $gitBranch = $Matches[1].Trim()
+            }
+            elseif ($headText) {
+                $gitBranch = $headText.Substring(0, [Math]::Min(7, $headText.Length))
             }
         }
-        finally { $ErrorActionPreference = $prev }
+        catch { }
     }
 
-    $tokenPath = Join-Path $ProjectRoot "data\control.token"
-    $hasToken = Test-Path -LiteralPath $tokenPath
-    $serviceRunning = Test-ControlCenterAlive
+    $serviceRunning = Test-PortListeningFast -Port $ControlPort
 
     return [PSCustomObject]@{
-        NodeVer        = $nodeVer
-        NodeOk         = $nodeOk
-        PnpmVer        = $pnpmVer
-        PnpmOk         = $pnpmOk
+        PluginVer      = $pluginVer
         GitBranch      = $gitBranch
-        DirtyCount     = $dirtyCount
-        HasToken       = $hasToken
         ServiceRunning = $serviceRunning
     }
 }
 
 function Write-Header {
-    Clear-Host
     $envInfo = Get-QuickEnvStatus
+    Clear-Host
 
     Write-Host ""
     Write-Host "  【 DSH AI GAME SERVER · 游戏服务器自动化开发控制台 】" -ForegroundColor Cyan
@@ -230,18 +230,10 @@ function Write-Header {
     Write-Host "  状态: " -NoNewline -ForegroundColor DarkGray
     Write-Host "控制中心 " -NoNewline -ForegroundColor DarkGray
     Write-Host ($(if ($envInfo.ServiceRunning) { "运行中 (:$ControlPort)" } else { "未启动" })) -NoNewline -ForegroundColor ($(if ($envInfo.ServiceRunning) { "Green" } else { "DarkGray" }))
-    Write-Host "  |  Node " -NoNewline -ForegroundColor DarkGray
-    Write-Host $envInfo.NodeVer -NoNewline -ForegroundColor ($(if ($envInfo.NodeOk) { "Green" } else { "Red" }))
-    Write-Host "  |  pnpm " -NoNewline -ForegroundColor DarkGray
-    Write-Host $envInfo.PnpmVer -NoNewline -ForegroundColor ($(if ($envInfo.PnpmOk) { "Green" } else { "Red" }))
+    Write-Host "  |  版本 " -NoNewline -ForegroundColor DarkGray
+    Write-Host $envInfo.PluginVer -NoNewline -ForegroundColor Green
     Write-Host "  |  Git " -NoNewline -ForegroundColor DarkGray
-    Write-Host $envInfo.GitBranch -NoNewline -ForegroundColor Magenta
-    if ($envInfo.DirtyCount -gt 0) {
-        Write-Host " ($($envInfo.DirtyCount) 待提交)" -ForegroundColor Yellow
-    }
-    else {
-        Write-Host " (干净)" -ForegroundColor Green
-    }
+    Write-Host $envInfo.GitBranch -ForegroundColor Magenta
 }
 
 function Assert-Toolchain {
@@ -561,16 +553,33 @@ function Ensure-GitRepository {
     }
 }
 
+function Set-PackageJsonVersion {
+    param(
+        [string]$FilePath,
+        [string]$NewVersion
+    )
+    $raw = Get-Content -LiteralPath $FilePath -Raw -Encoding UTF8
+    $updated = [regex]::Replace($raw, '("version"\s*:\s*")[^"]+(")', "`${1}$NewVersion`${2}", 1)
+    [System.IO.File]::WriteAllText($FilePath, $updated, (New-Object System.Text.UTF8Encoding($false)))
+}
+
 function Push-ToGitHub {
     if (-not (Get-Command git -ErrorAction SilentlyContinue)) { throw "未找到 Git。请先安装 Git 后重试。" }
 
     $previousPreference = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
     try {
+        $rootPkgPath = Join-Path $ProjectRoot "package.json"
+        $adapterPkgPath = Join-Path $DshPluginDir "package.json"
+        $rootPkg = Get-Content -LiteralPath $rootPkgPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $currentVersion = "$($rootPkg.version)".Trim()
+
         Write-Host "  【 GitHub 一键提交与推送 】" -ForegroundColor Blue
         Write-Divider
         Write-Host "  【目标仓库】 " -NoNewline -ForegroundColor DarkGray
         Write-Host $RepositoryUrl -ForegroundColor Cyan
+        Write-Host "  【当前版本】 " -NoNewline -ForegroundColor DarkGray
+        Write-Host "v$currentVersion" -ForegroundColor Green
 
         Ensure-GitRepository
 
@@ -605,7 +614,16 @@ function Push-ToGitHub {
         Write-Divider
         Write-Host "  【安全提示】 仅提交未被 .gitignore 排除的文件，绝不强制覆盖远端。" -ForegroundColor DarkGray
         Write-Host ""
-        Write-Host "  ▸ 确认开始提交并推送？[回车默认确认] (Y/n): " -NoNewline -ForegroundColor Cyan
+        Write-Host "  ▸ 请输入本次推送的版本号（回车保持当前 $currentVersion，输入新版本号将自动同步 package.json 并重建插件）: " -NoNewline -ForegroundColor Cyan
+        $targetVersion = (Read-Host).Trim()
+        if ([string]::IsNullOrWhiteSpace($targetVersion)) {
+            $targetVersion = $currentVersion
+        }
+        elseif ($targetVersion -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
+            throw "版本号格式无效：$targetVersion（示例：0.1.1 或 0.2.0）"
+        }
+
+        Write-Host "  ▸ 确认开始提交并推送（版本 v$targetVersion）？[回车默认确认] (Y/n): " -NoNewline -ForegroundColor Cyan
         $confirm = (Read-Host).Trim()
         if ($confirm -match "^(n|no)$") {
             Write-Warn "已取消推送。"
@@ -613,6 +631,17 @@ function Push-ToGitHub {
         }
 
         Write-Host ""
+        if ($targetVersion -ne $currentVersion) {
+            Write-Step "[0/4] 正在同步版本号 v$currentVersion -> v$targetVersion 并重新构建 DSH 插件..."
+            Set-PackageJsonVersion -FilePath $rootPkgPath -NewVersion $targetVersion
+            if (Test-Path -LiteralPath $adapterPkgPath) {
+                Set-PackageJsonVersion -FilePath $adapterPkgPath -NewVersion $targetVersion
+            }
+            & pnpm build:plugin
+            if ($LASTEXITCODE -ne 0) { throw "插件构建失败，已中止推送。" }
+            Write-Ok "版本号已同步为 v$targetVersion，插件产物已重新构建。"
+        }
+
         Write-Step "[1/4] 暂存项目改动 (git add --all)..."
         & git -C $ProjectRoot add --all
         if ($LASTEXITCODE -ne 0) { throw "暂存项目文件失败。" }
@@ -629,10 +658,11 @@ function Push-ToGitHub {
                 throw "Git 尚未设置 user.name 或 user.email，请先配置后再推送。"
             }
 
+            $defaultCommitMsg = if ($targetVersion -ne $currentVersion) { "release: v$targetVersion" } else { "更新 dsh-ai-game-server" }
             Write-Host ""
-            Write-Host "  ▸ 请输入提交说明（回车默认：更新 dsh-ai-game-server）: " -NoNewline -ForegroundColor Cyan
+            Write-Host "  ▸ 请输入提交说明（回车默认：$defaultCommitMsg）: " -NoNewline -ForegroundColor Cyan
             $message = (Read-Host).Trim()
-            if ([string]::IsNullOrWhiteSpace($message)) { $message = "更新 dsh-ai-game-server" }
+            if ([string]::IsNullOrWhiteSpace($message)) { $message = $defaultCommitMsg }
             $commitSummary = $message
 
             Write-Step "[2/4] 正在创建本地提交 (git commit)..."

@@ -29,6 +29,8 @@ interface LogRow {
 interface UpdateStatus {
   currentVersion: string;
   latestVersion: string | null;
+  latestCommit?: string;
+  latestCommitMessage?: string;
   updateAvailable: boolean;
   checkedAt: string;
   source: "github-release" | "github-main" | "error";
@@ -502,6 +504,7 @@ function PluginDetailVersionSection({ subject }: { subject?: unknown }) {
                 <strong>可更新到 v{status.latestVersion}</strong>
                 <div className="dgs-muted">
                   当前已安装 v{status.currentVersion} · 检查于 {hhmm} · 来源 GitHub
+                  {status.latestCommit ? ` · 最新推送 ${status.latestCommit}${status.latestCommitMessage ? ` (${status.latestCommitMessage})` : ""}` : ""}
                 </div>
               </div>
               <div className="dgs-row">
@@ -522,7 +525,9 @@ function PluginDetailVersionSection({ subject }: { subject?: unknown }) {
             <div>
               <strong style={{ color: "#22c55e" }}>✔ 已是最新版本（v{status.currentVersion}）</strong>
               <div className="dgs-muted">
-                上次检查于 {hhmm} · 来源 GitHub ({status.source === "github-release" ? "Release" : "main 分支"})
+                上次检查于 {hhmm} · 来源 GitHub ({status.source === "github-release" ? "Release" : "main 分支"}
+                {status.latestVersion ? ` v${status.latestVersion}` : ""})
+                {status.latestCommit ? ` · 最新推送 ${status.latestCommit}${status.latestCommitMessage ? ` (${status.latestCommitMessage})` : ""}` : ""}
               </div>
             </div>
             <a className="dgs-btn" href={status.repoUrl} target="_blank" rel="noreferrer" style={{ textDecoration: "none" }}>

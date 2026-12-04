@@ -5,7 +5,8 @@ import { z } from "zod";
 import { MinecraftRuntime } from "@dsh-ai-game-server/minecraft";
 import { GitHubUpdateChecker } from "./update-checker.js";
 
-const PLUGIN_VERSION = "0.1.0";
+declare const __DSH_PLUGIN_VERSION__: string | undefined;
+const PLUGIN_VERSION = typeof __DSH_PLUGIN_VERSION__ === "string" ? __DSH_PLUGIN_VERSION__ : "0.1.0";
 
 /**
  * 极薄的 DSH 原生宿主插件接口声明（不强依赖 DSH 运行时包，兼容官方 DSH 升级）。

@@ -1,6 +1,8 @@
 export interface PluginUpdateStatus {
   currentVersion: string;
   latestVersion: string | null;
+  latestCommit?: string;
+  latestCommitMessage?: string;
   updateAvailable: boolean;
   checkedAt: string;
   source: "github-release" | "github-main" | "error";
@@ -118,10 +120,11 @@ export class GitHubUpdateChecker {
 
     // 2. Fallback to package.json on default branch (works even before first GitHub Release).
     try {
+      const bust = force ? `?t=${now}` : "";
       const pkgRes = await this.fetcher(
-        `https://raw.githubusercontent.com/${this.owner}/${this.repo}/${this.branch}/package.json`,
+        `https://raw.githubusercontent.com/${this.owner}/${this.repo}/${this.branch}/package.json${bust}`,
         {
-          headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
+          headers: { "User-Agent": USER_AGENT, Accept: "application/json", "Cache-Control": "no-cache" },
           signal: AbortSignal.timeout(8_000),
         },
       );
@@ -129,9 +132,33 @@ export class GitHubUpdateChecker {
         const pkg = (await pkgRes.json()) as { version?: string };
         if (pkg.version) {
           const latestVersion = normalizeVersion(pkg.version);
+          let latestCommit: string | undefined;
+          let latestCommitMessage: string | undefined;
+          try {
+            const commitRes = await this.fetcher(
+              `https://api.github.com/repos/${this.owner}/${this.repo}/commits/${this.branch}`,
+              {
+                headers: { "User-Agent": USER_AGENT, Accept: "application/vnd.github+json" },
+                signal: AbortSignal.timeout(5_000),
+              },
+            );
+            if (commitRes.ok) {
+              const commitData = (await commitRes.json()) as {
+                sha?: string;
+                commit?: { message?: string };
+              };
+              if (commitData.sha) latestCommit = commitData.sha.slice(0, 7);
+              const firstLine = commitData.commit?.message?.split(/\r?\n/, 1)[0]?.trim();
+              if (firstLine) latestCommitMessage = firstLine.slice(0, 80);
+            }
+          } catch {
+            // Optional commit metadata; ignore if rate-limited or offline.
+          }
           const status: PluginUpdateStatus = {
             currentVersion,
             latestVersion,
+            ...(latestCommit ? { latestCommit } : {}),
+            ...(latestCommitMessage ? { latestCommitMessage } : {}),
             updateAvailable: compareSemver(latestVersion, currentVersion) > 0,
             checkedAt,
             source: "github-main",

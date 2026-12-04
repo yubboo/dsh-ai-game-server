@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
@@ -6,6 +6,8 @@ import * as esbuild from "esbuild";
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const hostEntry = resolve(rootDir, "packages/ai/dsh-adapter/src/host.ts");
 const clientEntry = resolve(rootDir, "packages/ai/dsh-adapter/src/client.tsx");
+const rootPkg = JSON.parse(await readFile(resolve(rootDir, "package.json"), "utf8")) as { version?: string };
+const pluginVersion = rootPkg.version?.trim() || "0.1.0";
 
 async function buildHost(outFile: string): Promise<void> {
   await mkdir(dirname(outFile), { recursive: true });
@@ -17,6 +19,9 @@ async function buildHost(outFile: string): Promise<void> {
     format: "esm",
     target: "node24",
     external: ["node:*"],
+    define: {
+      __DSH_PLUGIN_VERSION__: JSON.stringify(pluginVersion),
+    },
     banner: {
       js: 'import { createRequire as __createRequire } from "node:module"; const require = __createRequire(import.meta.url);',
     },
