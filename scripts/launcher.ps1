@@ -415,7 +415,7 @@ function Run-QualityChecks {
 
 function Build-NpmPackage {
     Assert-Toolchain
-    $rootPkg = Get-Content -LiteralPath (Join-Path $ProjectRoot "package.json") -Raw | ConvertFrom-Json
+    $rootPkg = Get-Content -LiteralPath (Join-Path $ProjectRoot "package.json") -Raw -Encoding UTF8 | ConvertFrom-Json
     $defaultVer = "$($rootPkg.version)".Trim()
 
     Write-Host "  【 一键打包并发布 npm 包 (dsh-ai-game-server) 】" -ForegroundColor Green
