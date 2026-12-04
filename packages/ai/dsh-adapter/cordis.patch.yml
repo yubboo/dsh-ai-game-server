@@ -1,0 +1,17 @@
+- insert:
+    - id: ai-game-server-mcp
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: ai_game_server
+        transport: streamable-http
+        url: !!js 'process.env.AI_GAME_SERVER_MCP_URL || "http://127.0.0.1:4310/mcp"'
+        headers:
+          Authorization: !!js '"Bearer " + process.env.GAME_CONTROL_TOKEN'
+        failOnStartupError: true
+        startupTimeoutMs: 15000
+        toolCallTimeoutMs: 300000
+        reconnect:
+          enabled: true
+          initialDelayMs: 500
+          maxDelayMs: 30000
+          maxAttempts: 10

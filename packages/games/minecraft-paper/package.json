@@ -1,0 +1,8 @@
+{
+  "name": "@ai-game-server/minecraft-paper",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "dependencies": { "@ai-game-server/contracts-core": "workspace:*" }
+}

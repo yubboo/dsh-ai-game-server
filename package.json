@@ -1,0 +1,20 @@
+{
+  "name": "ai-game-server",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "packageManager": "pnpm@11.17.0",
+  "engines": { "node": ">=24.9.0" },
+  "scripts": {
+    "dev": "pnpm --parallel --filter @ai-game-server/control-center --filter @ai-game-server/daemon --filter @ai-game-server/ui-control-center dev",
+    "build": "pnpm typecheck && pnpm --filter @ai-game-server/ui-control-center build",
+    "typecheck": "tsc --noEmit && pnpm --filter @ai-game-server/ui-control-center typecheck",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4",
+    "tsx": "4.23.15",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}

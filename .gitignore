@@ -1,0 +1,10 @@
+node_modules/
+**/node_modules/
+data/
+work/
+apps/control-center/public/
+dist/
+.env
+.env.*
+!.env.example
+*.tmp
