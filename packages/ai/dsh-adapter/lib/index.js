@@ -5229,9 +5229,637 @@ var require_websocket_server = __commonJS({
 });
 
 // packages/ai/dsh-adapter/src/host.ts
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync as readFileSync2 } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join as join3 } from "node:path";
+import { join as join3 } from "node:path";
+
+// packages/games/minecraft/src/cores/paper.ts
+var API_ROOT = "https://fill.papermc.io/v3/projects/paper";
+var USER_AGENT = "dsh-ai-game-server/0.1.0 (PaperMC Fill v3 client)";
+var PaperCoreProvider = class {
+  constructor(fetcher = fetch) {
+    this.fetcher = fetcher;
+  }
+  fetcher;
+  info = {
+    id: "paper",
+    name: "Paper",
+    category: "plugin",
+    description: "\u9AD8\u6027\u80FD Minecraft Java \u63D2\u4EF6\u670D\u52A1\u7AEF\uFF08PaperMC Fill v3\uFF0CSHA-256 \u6821\u9A8C\uFF09",
+    supportsPlugins: true,
+    supportsMods: false,
+    isProxy: false,
+    implemented: true
+  };
+  readyLogMarker = "Done (";
+  stopCommand = "stop";
+  async listVersions() {
+    const document = await this.requestJson(API_ROOT);
+    return Object.values(document.versions ?? {}).flat();
+  }
+  async getRelease(minecraftVersion) {
+    const versionPath = encodeURIComponent(minecraftVersion);
+    const versionDoc = await this.requestJson(`${API_ROOT}/versions/${versionPath}`);
+    if (versionDoc.version?.id !== minecraftVersion) {
+      throw new Error("PaperMC \u6CA1\u6709\u8FD4\u56DE\u6240\u8BF7\u6C42\u7684\u7248\u672C");
+    }
+    const minimumJava = versionDoc.version.java?.version?.minimum;
+    if (!Number.isInteger(minimumJava)) {
+      throw new Error("PaperMC \u6CA1\u6709\u8FD4\u56DE Java \u6700\u4F4E\u7248\u672C\u4FE1\u606F");
+    }
+    const builds = await this.requestJson(`${API_ROOT}/versions/${versionPath}/builds`);
+    const stable = builds.find((build) => build.channel === "STABLE" && build.downloads?.["server:default"]);
+    const download = stable?.downloads?.["server:default"];
+    if (!stable || !download || !/^[a-f0-9]{64}$/i.test(download.checksums?.sha256 ?? "")) {
+      throw new Error("\u8FD9\u4E2A Paper \u7248\u672C\u76EE\u524D\u6CA1\u6709\u53EF\u7528\u7684 STABLE \u670D\u52A1\u7AEF\u6784\u5EFA");
+    }
+    return {
+      core: this.info.id,
+      category: this.info.category,
+      minecraftVersion,
+      minimumJava,
+      build: stable.id,
+      channel: stable.channel,
+      fileName: download.name,
+      url: download.url,
+      sha256: download.checksums.sha256.toLowerCase(),
+      ...versionDoc.version.support?.status ? { supportStatus: versionDoc.version.support.status } : {}
+    };
+  }
+  buildLaunchArgs(instance) {
+    return [
+      `-Xms${instance.minRamMb}M`,
+      `-Xmx${instance.maxRamMb}M`,
+      "-jar",
+      "server.jar",
+      "--nogui"
+    ];
+  }
+  async requestJson(url2) {
+    const response = await this.fetcher(url2, {
+      headers: { "User-Agent": USER_AGENT, Accept: "application/json" }
+    });
+    if (!response.ok) {
+      throw new Error(`PaperMC Fill API \u8FD4\u56DE HTTP ${response.status}`);
+    }
+    return response.json();
+  }
+};
+
+// packages/games/minecraft/src/cores/catalog.ts
+var PLANNED_MINECRAFT_CORES = [
+  {
+    id: "vanilla",
+    name: "Vanilla \u539F\u7248",
+    category: "vanilla",
+    description: "Mojang \u5B98\u65B9\u539F\u7248 Java \u670D\u52A1\u7AEF\uFF08\u8BA1\u5212\u63A5\u5165\uFF09",
+    supportsPlugins: false,
+    supportsMods: false,
+    isProxy: false,
+    implemented: false
+  },
+  {
+    id: "purpur",
+    name: "Purpur",
+    category: "plugin",
+    description: "\u57FA\u4E8E Paper \u7684\u9AD8\u53EF\u914D\u7F6E\u63D2\u4EF6\u7AEF\uFF08\u8BA1\u5212\u63A5\u5165\uFF09",
+    supportsPlugins: true,
+    supportsMods: false,
+    isProxy: false,
+    implemented: false
+  },
+  {
+    id: "folia",
+    name: "Folia",
+    category: "plugin",
+    description: "PaperMC \u591A\u7EBF\u7A0B\u533A\u57DF\u5316\u63D2\u4EF6\u7AEF\uFF08\u8BA1\u5212\u63A5\u5165\uFF09",
+    supportsPlugins: true,
+    supportsMods: false,
+    isProxy: false,
+    implemented: false
+  },
+  {
+    id: "fabric",
+    name: "Fabric",
+    category: "modded",
+    description: "\u8F7B\u91CF\u7EA7\u73B0\u4EE3 Minecraft \u6A21\u7EC4\u52A0\u8F7D\u5668\uFF08\u8BA1\u5212\u63A5\u5165\uFF09",
+    supportsPlugins: false,
+    supportsMods: true,
+    isProxy: false,
+    implemented: false
+  },
+  {
+    id: "neoforge",
+    name: "NeoForge",
+    category: "modded",
+    description: "\u73B0\u4EE3 Forge \u5206\u652F\u6A21\u7EC4\u670D\u52A1\u7AEF\uFF08\u8BA1\u5212\u63A5\u5165\uFF09",
+    supportsPlugins: false,
+    supportsMods: true,
+    isProxy: false,
+    implemented: false
+  },
+  {
+    id: "forge",
+    name: "Forge",
+    category: "modded",
+    description: "\u7ECF\u5178 Minecraft \u6A21\u7EC4\u670D\u52A1\u7AEF\uFF08\u8BA1\u5212\u63A5\u5165\uFF09",
+    supportsPlugins: false,
+    supportsMods: true,
+    isProxy: false,
+    implemented: false
+  },
+  {
+    id: "arclight",
+    name: "Arclight",
+    category: "hybrid",
+    description: "\u540C\u65F6\u652F\u6301\u63D2\u4EF6\u4E0E\u6A21\u7EC4\u7684\u6DF7\u5408\u670D\u52A1\u7AEF\uFF08\u8BA1\u5212\u63A5\u5165\uFF09",
+    supportsPlugins: true,
+    supportsMods: true,
+    isProxy: false,
+    implemented: false
+  },
+  {
+    id: "velocity",
+    name: "Velocity",
+    category: "proxy",
+    description: "PaperMC \u9AD8\u6027\u80FD\u7FA4\u7EC4\u4EE3\u7406\u7AEF\uFF08\u8BA1\u5212\u63A5\u5165\uFF09",
+    supportsPlugins: true,
+    supportsMods: false,
+    isProxy: true,
+    implemented: false
+  }
+];
+
+// packages/games/minecraft/src/runtime.ts
+import { createHash } from "node:crypto";
+import { spawn as nodeSpawn } from "node:child_process";
+import { createWriteStream } from "node:fs";
+import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { createConnection } from "node:net";
+import { join, normalize, resolve, sep } from "node:path";
+import { Readable, Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
+var STARTUP_LOG_TIMEOUT_MS = 18e4;
+var GRACEFUL_STOP_TIMEOUT_MS = 15e3;
+var MAX_MEMORY_LOG_LINES = 500;
+var MAX_SANDBOX_READ_BYTES = 256 * 1024;
+function parseJavaMajor(text) {
+  const match = text.match(/(?:openjdk|java) version "([^"]+)"|(?:openjdk|java) ([0-9][^\s]*)/i);
+  const version2 = match?.[1] ?? match?.[2];
+  if (!version2) return null;
+  const legacy = version2.match(/^1\.(\d+)/);
+  if (legacy) return Number(legacy[1]);
+  const major = version2.match(/^(\d+)/);
+  return major ? Number(major[1]) : null;
+}
+function isSafeInstanceId(value) {
+  return /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$/.test(value);
+}
+function classifyLogLevel(line) {
+  if (/\b(ERROR|FATAL|Exception|Caused by:)\b/i.test(line)) return "error";
+  if (/\bWARN(ING)?\b/i.test(line)) return "warn";
+  return "info";
+}
+var MinecraftRuntime = class {
+  constructor(instancesRoot, options = {}) {
+    this.instancesRoot = instancesRoot;
+    this.fetcher = options.fetcher ?? fetch;
+    this.spawnProcess = options.spawnProcess ?? nodeSpawn;
+    this.readyTimeoutMs = options.readyTimeoutMs ?? STARTUP_LOG_TIMEOUT_MS;
+    this.stopTimeoutMs = options.stopTimeoutMs ?? GRACEFUL_STOP_TIMEOUT_MS;
+    this.onLog = options.onLog ?? (() => {
+    });
+    this.registerCore(new PaperCoreProvider(this.fetcher));
+  }
+  instancesRoot;
+  fetcher;
+  spawnProcess;
+  readyTimeoutMs;
+  stopTimeoutMs;
+  onLog;
+  cores = /* @__PURE__ */ new Map();
+  children = /* @__PURE__ */ new Map();
+  logBuffers = /* @__PURE__ */ new Map();
+  registerCore(provider) {
+    this.cores.set(provider.info.id, provider);
+  }
+  listCores(includePlanned = true) {
+    const implemented = [...this.cores.values()].map((core) => core.info);
+    if (!includePlanned) return implemented;
+    const implementedIds = new Set(implemented.map((item) => item.id));
+    return [
+      ...implemented,
+      ...PLANNED_MINECRAFT_CORES.filter((item) => !implementedIds.has(item.id))
+    ];
+  }
+  getCore(coreId) {
+    const provider = this.cores.get(coreId);
+    if (!provider) {
+      throw new Error(`\u6838\u5FC3 "${coreId}" \u5C1A\u672A\u5B9E\u73B0\u6216\u672A\u6CE8\u518C\uFF0C\u8BF7\u5148\u901A\u8FC7 minecraft.cores.list \u67E5\u770B\u5DF2\u652F\u6301\u6838\u5FC3`);
+    }
+    return provider;
+  }
+  async listVersions(coreId) {
+    return this.getCore(coreId).listVersions();
+  }
+  async checkEnvironment(coreId, minecraftVersion) {
+    const release = await this.getCore(coreId).getRelease(minecraftVersion);
+    const java = await this.readJavaVersion();
+    const javaMajor = parseJavaMajor(java.text);
+    return {
+      core: coreId,
+      minecraftVersion,
+      javaAvailable: java.code === 0 && javaMajor !== null,
+      javaMajor,
+      javaVersionText: java.text.trim(),
+      requiredJava: release.minimumJava,
+      compatible: java.code === 0 && javaMajor !== null && javaMajor >= release.minimumJava
+    };
+  }
+  async createInstance(input2) {
+    if (input2.eulaAccepted !== true) {
+      throw new Error("\u521B\u5EFA\u5B9E\u4F8B\u524D\u5FC5\u987B\u7531\u7528\u6237\u660E\u786E\u786E\u8BA4 Minecraft EULA");
+    }
+    if (!isSafeInstanceId(input2.instanceId)) {
+      throw new Error("\u5B9E\u4F8B ID \u683C\u5F0F\u65E0\u6548");
+    }
+    if (input2.maxRamMb < input2.minRamMb) {
+      throw new Error("\u6700\u5927\u5185\u5B58\u4E0D\u80FD\u4F4E\u4E8E\u6700\u5C0F\u5185\u5B58");
+    }
+    const provider = this.getCore(input2.core);
+    const release = await provider.getRelease(input2.minecraftVersion);
+    const java = await this.readJavaVersion();
+    const javaMajor = parseJavaMajor(java.text);
+    if (java.code !== 0 || javaMajor === null || javaMajor < release.minimumJava) {
+      throw new Error(
+        java.code === 0 && javaMajor !== null ? `\u5F53\u524D Java ${javaMajor} \u4F4E\u4E8E ${provider.info.name} \u8981\u6C42\u7684 Java ${release.minimumJava}` : `\u672A\u627E\u5230\u53EF\u7528\u7684 Java\uFF0C\u8BF7\u5148\u5B89\u88C5 Java ${release.minimumJava} \u6216\u66F4\u65B0\u7248\u672C`
+      );
+    }
+    const root = resolve(this.instancesRoot);
+    const directory = this.instanceDirectory(input2.instanceId);
+    await mkdir(root, { recursive: true });
+    await mkdir(directory);
+    const temporaryJar = join(directory, "server.jar.part");
+    const finalJar = join(directory, "server.jar");
+    try {
+      const response = await this.fetcher(release.url, {
+        headers: { "User-Agent": USER_AGENT }
+      });
+      if (!response.ok || !response.body) {
+        throw new Error(`\u670D\u52A1\u7AEF\u6838\u5FC3\u4E0B\u8F7D\u5931\u8D25\uFF0CHTTP ${response.status}`);
+      }
+      const hash2 = createHash("sha256");
+      const hashTap = new Transform({
+        transform(chunk, _encoding, callback) {
+          hash2.update(chunk);
+          callback(null, chunk);
+        }
+      });
+      await pipeline(
+        Readable.fromWeb(response.body),
+        hashTap,
+        createWriteStream(temporaryJar, { flags: "wx" })
+      );
+      const digest = hash2.digest("hex");
+      if (digest !== release.sha256) {
+        throw new Error("\u4E0B\u8F7D\u6587\u4EF6 SHA-256 \u6821\u9A8C\u5931\u8D25\uFF0C\u5DF2\u4E2D\u6B62\u5B89\u88C5");
+      }
+      await rename(temporaryJar, finalJar);
+      if (provider.info.supportsPlugins) {
+        await mkdir(join(directory, "plugins"), { recursive: true });
+      }
+      if (provider.info.supportsMods) {
+        await mkdir(join(directory, "mods"), { recursive: true });
+      }
+      const instance = {
+        instanceId: input2.instanceId,
+        core: provider.info.id,
+        category: provider.info.category,
+        minecraftVersion: input2.minecraftVersion,
+        port: input2.port,
+        minRamMb: input2.minRamMb,
+        maxRamMb: input2.maxRamMb,
+        eulaAccepted: true,
+        state: "created",
+        createdAt: (/* @__PURE__ */ new Date()).toISOString(),
+        minimumJava: release.minimumJava,
+        build: release.build
+      };
+      if (!provider.info.isProxy) {
+        await writeFile(join(directory, "eula.txt"), "# User-confirmed Minecraft EULA\neula=true\n", { flag: "wx" });
+        await writeFile(join(directory, "server.properties"), `server-port=${input2.port}
+`, { flag: "wx" });
+      }
+      await writeFile(join(directory, "instance.json"), JSON.stringify(instance, null, 2), { flag: "wx" });
+      return instance;
+    } catch (error62) {
+      await rm(directory, { recursive: true, force: true });
+      throw error62;
+    }
+  }
+  async listInstances() {
+    await mkdir(this.instancesRoot, { recursive: true });
+    const result = [];
+    for (const entry of await readdir(this.instancesRoot, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      try {
+        const record2 = await this.readInstance(entry.name);
+        if (record2.instanceId === entry.name) {
+          const child = this.children.get(record2.instanceId);
+          result.push({
+            ...record2,
+            state: child && child.exitCode === null ? "running" : record2.state === "running" ? "stopped" : record2.state
+          });
+        }
+      } catch {
+      }
+    }
+    return result;
+  }
+  async startInstance(instanceId) {
+    const instance = await this.readInstance(instanceId);
+    if (instance.eulaAccepted !== true) {
+      throw new Error("\u5B9E\u4F8B\u6CA1\u6709\u5DF2\u786E\u8BA4\u7684 EULA \u8BB0\u5F55");
+    }
+    const current = this.children.get(instanceId);
+    if (current && current.exitCode === null) {
+      throw new Error("\u5B9E\u4F8B\u5DF2\u7ECF\u5728\u8FD0\u884C");
+    }
+    const provider = this.getCore(instance.core);
+    const java = await this.readJavaVersion();
+    const javaMajor = parseJavaMajor(java.text);
+    if (java.code !== 0 || javaMajor === null || javaMajor < instance.minimumJava) {
+      throw new Error(`\u9700\u8981 Java ${instance.minimumJava} \u6216\u66F4\u65B0\u7248\u672C\u624D\u80FD\u542F\u52A8`);
+    }
+    const directory = this.instanceDirectory(instanceId);
+    const args = provider.buildLaunchArgs(instance);
+    const child = this.spawnProcess("java", args, {
+      cwd: directory,
+      windowsHide: true,
+      stdio: ["pipe", "pipe", "pipe"]
+    });
+    this.children.set(instanceId, child);
+    this.logBuffers.set(instanceId, []);
+    let output2 = "";
+    const handleChunk = (chunk, onReady) => {
+      output2 += chunk.toString("utf8");
+      const lines = output2.split(/\r?\n/);
+      output2 = lines.pop() ?? "";
+      for (const line of lines) {
+        if (!line) continue;
+        this.recordLogLine(instanceId, line);
+        if (onReady && line.includes(provider.readyLogMarker)) {
+          onReady();
+        }
+      }
+    };
+    const readiness = new Promise((resolveReady, rejectReady) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        rejectReady(new Error(`\u670D\u52A1\u7AEF\u672A\u5728 ${this.readyTimeoutMs / 1e3} \u79D2\u5185\u5C31\u7EEA`));
+      }, this.readyTimeoutMs);
+      const finish = (error62) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (error62) rejectReady(error62);
+        else resolveReady();
+      };
+      const onData = (chunk) => handleChunk(chunk, () => finish());
+      child.stdout?.on("data", onData);
+      child.stderr?.on("data", onData);
+      child.once("error", (error62) => finish(error62));
+      child.once("exit", (code) => {
+        this.children.delete(instanceId);
+        finish(new Error(`\u670D\u52A1\u7AEF\u8FDB\u7A0B\u5728\u5C31\u7EEA\u524D\u9000\u51FA\uFF0C\u9000\u51FA\u7801 ${String(code)}`));
+      });
+    });
+    try {
+      await readiness;
+      const health = await this.checkHealth(instanceId);
+      if (!health.tcpReachable) {
+        throw new Error("\u670D\u52A1\u7AEF\u5DF2\u8F93\u51FA\u5C31\u7EEA\u65E5\u5FD7\uFF0C\u4F46\u76D1\u542C\u7AEF\u53E3\u4E0D\u53EF\u8FBE");
+      }
+      await writeFile(join(directory, "instance.json"), JSON.stringify({ ...instance, state: "running" }, null, 2));
+      return health;
+    } catch (error62) {
+      await this.terminateChild(child, provider.stopCommand);
+      this.children.delete(instanceId);
+      throw error62;
+    }
+  }
+  async checkHealth(instanceId) {
+    const instance = await this.readInstance(instanceId);
+    const child = this.children.get(instanceId);
+    const processRunning = child !== void 0 && child.exitCode === null;
+    const tcpReachable = processRunning && await this.probePort(instance.port);
+    const state = processRunning ? tcpReachable ? "running" : "unknown" : instance.state === "running" ? "stopped" : instance.state;
+    return {
+      instanceId,
+      core: instance.core,
+      category: instance.category,
+      processRunning,
+      tcpReachable,
+      state,
+      ...child?.pid ? { pid: child.pid } : {},
+      message: processRunning ? tcpReachable ? "\u670D\u52A1\u7AEF\u8FDB\u7A0B\u4E0E\u76D1\u542C\u7AEF\u53E3\u6B63\u5E38" : "\u8FDB\u7A0B\u8FD0\u884C\u4E2D\uFF0C\u4F46\u76D1\u542C\u7AEF\u53E3\u6682\u4E0D\u53EF\u8FBE" : "\u670D\u52A1\u7AEF\u8FDB\u7A0B\u672A\u5728\u5F53\u524D Daemon \u5185\u8FD0\u884C"
+    };
+  }
+  async stopInstance(instanceId) {
+    const instance = await this.readInstance(instanceId);
+    const child = this.children.get(instanceId);
+    if (child && child.exitCode === null) {
+      const stopCommand = this.cores.get(instance.core)?.stopCommand ?? "stop";
+      await this.terminateChild(child, stopCommand);
+    }
+    this.children.delete(instanceId);
+    await writeFile(
+      join(this.instanceDirectory(instanceId), "instance.json"),
+      JSON.stringify({ ...instance, state: "stopped" }, null, 2)
+    );
+    return this.checkHealth(instanceId);
+  }
+  async tailLogs(instanceId, lines = 100, keyword) {
+    await this.readInstance(instanceId);
+    const memory = this.logBuffers.get(instanceId);
+    let source = "empty";
+    let allLines = [];
+    if (memory && memory.length > 0) {
+      source = "memory";
+      allLines = memory;
+    } else {
+      try {
+        const latestPath = this.resolveInstanceFile(instanceId, "logs/latest.log");
+        const content = await readFile(latestPath, "utf8");
+        source = "latest.log";
+        allLines = content.split(/\r?\n/).filter((line) => line.length > 0);
+      } catch {
+        source = "empty";
+      }
+    }
+    const filtered = keyword ? allLines.filter((line) => line.toLowerCase().includes(keyword.toLowerCase())) : allLines;
+    return {
+      instanceId,
+      source,
+      lines: filtered.slice(-Math.max(1, Math.min(lines, 500))),
+      totalMatched: filtered.length
+    };
+  }
+  async readInstanceFile(instanceId, relativePath) {
+    await this.readInstance(instanceId);
+    const fullPath = this.resolveInstanceFile(instanceId, relativePath);
+    const info = await stat(fullPath);
+    if (!info.isFile()) {
+      throw new Error("\u76EE\u6807\u8DEF\u5F84\u4E0D\u662F\u666E\u901A\u6587\u4EF6");
+    }
+    const raw = await readFile(fullPath);
+    const truncated = raw.byteLength > MAX_SANDBOX_READ_BYTES;
+    const slice = truncated ? raw.subarray(0, MAX_SANDBOX_READ_BYTES) : raw;
+    return {
+      instanceId,
+      relativePath: normalize(relativePath).replace(/\\/g, "/"),
+      content: slice.toString("utf8"),
+      truncated
+    };
+  }
+  resolveInstanceFile(instanceId, relativePath) {
+    const directory = this.instanceDirectory(instanceId);
+    const cleaned = relativePath.trim();
+    if (!cleaned || cleaned.startsWith("/") || cleaned.startsWith("\\") || /^[a-zA-Z]:/.test(cleaned)) {
+      throw new Error("\u53EA\u5141\u8BB8\u4F20\u5165\u5B9E\u4F8B\u76EE\u5F55\u5185\u7684\u76F8\u5BF9\u8DEF\u5F84");
+    }
+    const target = resolve(directory, cleaned);
+    if (target !== directory && !target.startsWith(directory + sep)) {
+      throw new Error("\u8DEF\u5F84\u8D8A\u51FA\u5B9E\u4F8B\u6C99\u7BB1\u8303\u56F4\uFF0C\u5DF2\u62D2\u7EDD\u8BBF\u95EE");
+    }
+    return target;
+  }
+  async dispose() {
+    const running = [...this.children.keys()];
+    await Promise.all(
+      running.map(async (instanceId) => {
+        await this.stopInstance(instanceId).catch(() => {
+        });
+      })
+    );
+  }
+  recordLogLine(instanceId, line) {
+    const buffer = this.logBuffers.get(instanceId) ?? [];
+    buffer.push(line);
+    if (buffer.length > MAX_MEMORY_LOG_LINES) {
+      buffer.splice(0, buffer.length - MAX_MEMORY_LOG_LINES);
+    }
+    this.logBuffers.set(instanceId, buffer);
+    this.onLog(instanceId, line, classifyLogLevel(line));
+  }
+  async terminateChild(child, stopCommand) {
+    if (child.exitCode !== null) return;
+    await new Promise((resolveExit) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(gracefulTimer);
+        clearTimeout(forceTimer);
+        resolveExit();
+      };
+      child.once("exit", finish);
+      try {
+        if (child.stdin && !child.stdin.destroyed && child.stdin.writable) {
+          child.stdin.write(`${stopCommand}
+`);
+        }
+      } catch {
+      }
+      const gracefulTimer = setTimeout(() => {
+        if (child.exitCode === null) {
+          child.kill("SIGTERM");
+        }
+      }, this.stopTimeoutMs);
+      const forceTimer = setTimeout(() => {
+        if (child.exitCode === null) {
+          child.kill("SIGKILL");
+        }
+        finish();
+      }, this.stopTimeoutMs + 5e3);
+    });
+  }
+  async readInstance(instanceId) {
+    if (!isSafeInstanceId(instanceId)) {
+      throw new Error("\u5B9E\u4F8B ID \u683C\u5F0F\u65E0\u6548");
+    }
+    try {
+      const parsed = JSON.parse(
+        await readFile(join(this.instanceDirectory(instanceId), "instance.json"), "utf8")
+      );
+      return {
+        instanceId: parsed.instanceId ?? instanceId,
+        core: parsed.core ?? "paper",
+        category: parsed.category ?? "plugin",
+        minecraftVersion: parsed.minecraftVersion ?? "unknown",
+        port: parsed.port ?? 25565,
+        minRamMb: parsed.minRamMb ?? 1024,
+        maxRamMb: parsed.maxRamMb ?? 2048,
+        eulaAccepted: true,
+        state: parsed.state ?? "stopped",
+        createdAt: parsed.createdAt ?? (/* @__PURE__ */ new Date(0)).toISOString(),
+        minimumJava: parsed.minimumJava ?? 21,
+        build: parsed.build ?? 0
+      };
+    } catch {
+      throw new Error(`\u627E\u4E0D\u5230\u5B9E\u4F8B ${instanceId}`);
+    }
+  }
+  instanceDirectory(instanceId) {
+    const root = resolve(this.instancesRoot);
+    const directory = resolve(root, instanceId);
+    if (!isSafeInstanceId(instanceId) || !directory.startsWith(root + sep)) {
+      throw new Error("\u5B9E\u4F8B\u76EE\u5F55\u8D85\u51FA\u5141\u8BB8\u8303\u56F4");
+    }
+    return directory;
+  }
+  async readJavaVersion() {
+    return new Promise((resolveJava) => {
+      let text = "";
+      const child = this.spawnProcess("java", ["-version"], {
+        windowsHide: true,
+        stdio: ["ignore", "pipe", "pipe"]
+      });
+      const timer = setTimeout(() => {
+        child.kill();
+        resolveJava({ code: -1, text: "Java version check timed out" });
+      }, 8e3);
+      const collect = (chunk) => {
+        text += chunk.toString("utf8");
+      };
+      child.stdout?.on("data", collect);
+      child.stderr?.on("data", collect);
+      child.once("error", (error62) => {
+        clearTimeout(timer);
+        resolveJava({ code: -1, text: error62.message });
+      });
+      child.once("exit", (code) => {
+        clearTimeout(timer);
+        resolveJava({ code: code ?? -1, text });
+      });
+    });
+  }
+  async probePort(port) {
+    return new Promise((resolveProbe) => {
+      const socket = createConnection({ host: "127.0.0.1", port });
+      const finish = (reachable) => {
+        socket.destroy();
+        resolveProbe(reachable);
+      };
+      socket.setTimeout(1e3);
+      socket.once("connect", () => finish(true));
+      socket.once("error", () => finish(false));
+      socket.once("timeout", () => finish(false));
+    });
+  }
+};
 
 // node_modules/.pnpm/zod@4.6.7/node_modules/zod/v4/classic/external.js
 var external_exports = {};
@@ -24950,634 +25578,6 @@ function date4(params) {
   return _coercedDate(ZodDate, params);
 }
 
-// packages/games/minecraft/src/cores/paper.ts
-var API_ROOT = "https://fill.papermc.io/v3/projects/paper";
-var USER_AGENT = "dsh-ai-game-server/0.1.0 (PaperMC Fill v3 client)";
-var PaperCoreProvider = class {
-  constructor(fetcher = fetch) {
-    this.fetcher = fetcher;
-  }
-  fetcher;
-  info = {
-    id: "paper",
-    name: "Paper",
-    category: "plugin",
-    description: "\u9AD8\u6027\u80FD Minecraft Java \u63D2\u4EF6\u670D\u52A1\u7AEF\uFF08PaperMC Fill v3\uFF0CSHA-256 \u6821\u9A8C\uFF09",
-    supportsPlugins: true,
-    supportsMods: false,
-    isProxy: false,
-    implemented: true
-  };
-  readyLogMarker = "Done (";
-  stopCommand = "stop";
-  async listVersions() {
-    const document = await this.requestJson(API_ROOT);
-    return Object.values(document.versions ?? {}).flat();
-  }
-  async getRelease(minecraftVersion) {
-    const versionPath = encodeURIComponent(minecraftVersion);
-    const versionDoc = await this.requestJson(`${API_ROOT}/versions/${versionPath}`);
-    if (versionDoc.version?.id !== minecraftVersion) {
-      throw new Error("PaperMC \u6CA1\u6709\u8FD4\u56DE\u6240\u8BF7\u6C42\u7684\u7248\u672C");
-    }
-    const minimumJava = versionDoc.version.java?.version?.minimum;
-    if (!Number.isInteger(minimumJava)) {
-      throw new Error("PaperMC \u6CA1\u6709\u8FD4\u56DE Java \u6700\u4F4E\u7248\u672C\u4FE1\u606F");
-    }
-    const builds = await this.requestJson(`${API_ROOT}/versions/${versionPath}/builds`);
-    const stable = builds.find((build) => build.channel === "STABLE" && build.downloads?.["server:default"]);
-    const download = stable?.downloads?.["server:default"];
-    if (!stable || !download || !/^[a-f0-9]{64}$/i.test(download.checksums?.sha256 ?? "")) {
-      throw new Error("\u8FD9\u4E2A Paper \u7248\u672C\u76EE\u524D\u6CA1\u6709\u53EF\u7528\u7684 STABLE \u670D\u52A1\u7AEF\u6784\u5EFA");
-    }
-    return {
-      core: this.info.id,
-      category: this.info.category,
-      minecraftVersion,
-      minimumJava,
-      build: stable.id,
-      channel: stable.channel,
-      fileName: download.name,
-      url: download.url,
-      sha256: download.checksums.sha256.toLowerCase(),
-      ...versionDoc.version.support?.status ? { supportStatus: versionDoc.version.support.status } : {}
-    };
-  }
-  buildLaunchArgs(instance) {
-    return [
-      `-Xms${instance.minRamMb}M`,
-      `-Xmx${instance.maxRamMb}M`,
-      "-jar",
-      "server.jar",
-      "--nogui"
-    ];
-  }
-  async requestJson(url2) {
-    const response = await this.fetcher(url2, {
-      headers: { "User-Agent": USER_AGENT, Accept: "application/json" }
-    });
-    if (!response.ok) {
-      throw new Error(`PaperMC Fill API \u8FD4\u56DE HTTP ${response.status}`);
-    }
-    return response.json();
-  }
-};
-
-// packages/games/minecraft/src/cores/catalog.ts
-var PLANNED_MINECRAFT_CORES = [
-  {
-    id: "vanilla",
-    name: "Vanilla \u539F\u7248",
-    category: "vanilla",
-    description: "Mojang \u5B98\u65B9\u539F\u7248 Java \u670D\u52A1\u7AEF\uFF08\u8BA1\u5212\u63A5\u5165\uFF09",
-    supportsPlugins: false,
-    supportsMods: false,
-    isProxy: false,
-    implemented: false
-  },
-  {
-    id: "purpur",
-    name: "Purpur",
-    category: "plugin",
-    description: "\u57FA\u4E8E Paper \u7684\u9AD8\u53EF\u914D\u7F6E\u63D2\u4EF6\u7AEF\uFF08\u8BA1\u5212\u63A5\u5165\uFF09",
-    supportsPlugins: true,
-    supportsMods: false,
-    isProxy: false,
-    implemented: false
-  },
-  {
-    id: "folia",
-    name: "Folia",
-    category: "plugin",
-    description: "PaperMC \u591A\u7EBF\u7A0B\u533A\u57DF\u5316\u63D2\u4EF6\u7AEF\uFF08\u8BA1\u5212\u63A5\u5165\uFF09",
-    supportsPlugins: true,
-    supportsMods: false,
-    isProxy: false,
-    implemented: false
-  },
-  {
-    id: "fabric",
-    name: "Fabric",
-    category: "modded",
-    description: "\u8F7B\u91CF\u7EA7\u73B0\u4EE3 Minecraft \u6A21\u7EC4\u52A0\u8F7D\u5668\uFF08\u8BA1\u5212\u63A5\u5165\uFF09",
-    supportsPlugins: false,
-    supportsMods: true,
-    isProxy: false,
-    implemented: false
-  },
-  {
-    id: "neoforge",
-    name: "NeoForge",
-    category: "modded",
-    description: "\u73B0\u4EE3 Forge \u5206\u652F\u6A21\u7EC4\u670D\u52A1\u7AEF\uFF08\u8BA1\u5212\u63A5\u5165\uFF09",
-    supportsPlugins: false,
-    supportsMods: true,
-    isProxy: false,
-    implemented: false
-  },
-  {
-    id: "forge",
-    name: "Forge",
-    category: "modded",
-    description: "\u7ECF\u5178 Minecraft \u6A21\u7EC4\u670D\u52A1\u7AEF\uFF08\u8BA1\u5212\u63A5\u5165\uFF09",
-    supportsPlugins: false,
-    supportsMods: true,
-    isProxy: false,
-    implemented: false
-  },
-  {
-    id: "arclight",
-    name: "Arclight",
-    category: "hybrid",
-    description: "\u540C\u65F6\u652F\u6301\u63D2\u4EF6\u4E0E\u6A21\u7EC4\u7684\u6DF7\u5408\u670D\u52A1\u7AEF\uFF08\u8BA1\u5212\u63A5\u5165\uFF09",
-    supportsPlugins: true,
-    supportsMods: true,
-    isProxy: false,
-    implemented: false
-  },
-  {
-    id: "velocity",
-    name: "Velocity",
-    category: "proxy",
-    description: "PaperMC \u9AD8\u6027\u80FD\u7FA4\u7EC4\u4EE3\u7406\u7AEF\uFF08\u8BA1\u5212\u63A5\u5165\uFF09",
-    supportsPlugins: true,
-    supportsMods: false,
-    isProxy: true,
-    implemented: false
-  }
-];
-
-// packages/games/minecraft/src/runtime.ts
-import { createHash } from "node:crypto";
-import { spawn as nodeSpawn } from "node:child_process";
-import { createWriteStream } from "node:fs";
-import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
-import { createConnection } from "node:net";
-import { join, normalize, resolve, sep } from "node:path";
-import { Readable, Transform } from "node:stream";
-import { pipeline } from "node:stream/promises";
-var STARTUP_LOG_TIMEOUT_MS = 18e4;
-var GRACEFUL_STOP_TIMEOUT_MS = 15e3;
-var MAX_MEMORY_LOG_LINES = 500;
-var MAX_SANDBOX_READ_BYTES = 256 * 1024;
-function parseJavaMajor(text) {
-  const match = text.match(/(?:openjdk|java) version "([^"]+)"|(?:openjdk|java) ([0-9][^\s]*)/i);
-  const version2 = match?.[1] ?? match?.[2];
-  if (!version2) return null;
-  const legacy = version2.match(/^1\.(\d+)/);
-  if (legacy) return Number(legacy[1]);
-  const major = version2.match(/^(\d+)/);
-  return major ? Number(major[1]) : null;
-}
-function isSafeInstanceId(value) {
-  return /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$/.test(value);
-}
-function classifyLogLevel(line) {
-  if (/\b(ERROR|FATAL|Exception|Caused by:)\b/i.test(line)) return "error";
-  if (/\bWARN(ING)?\b/i.test(line)) return "warn";
-  return "info";
-}
-var MinecraftRuntime = class {
-  constructor(instancesRoot, options = {}) {
-    this.instancesRoot = instancesRoot;
-    this.fetcher = options.fetcher ?? fetch;
-    this.spawnProcess = options.spawnProcess ?? nodeSpawn;
-    this.readyTimeoutMs = options.readyTimeoutMs ?? STARTUP_LOG_TIMEOUT_MS;
-    this.stopTimeoutMs = options.stopTimeoutMs ?? GRACEFUL_STOP_TIMEOUT_MS;
-    this.onLog = options.onLog ?? (() => {
-    });
-    this.registerCore(new PaperCoreProvider(this.fetcher));
-  }
-  instancesRoot;
-  fetcher;
-  spawnProcess;
-  readyTimeoutMs;
-  stopTimeoutMs;
-  onLog;
-  cores = /* @__PURE__ */ new Map();
-  children = /* @__PURE__ */ new Map();
-  logBuffers = /* @__PURE__ */ new Map();
-  registerCore(provider) {
-    this.cores.set(provider.info.id, provider);
-  }
-  listCores(includePlanned = true) {
-    const implemented = [...this.cores.values()].map((core) => core.info);
-    if (!includePlanned) return implemented;
-    const implementedIds = new Set(implemented.map((item) => item.id));
-    return [
-      ...implemented,
-      ...PLANNED_MINECRAFT_CORES.filter((item) => !implementedIds.has(item.id))
-    ];
-  }
-  getCore(coreId) {
-    const provider = this.cores.get(coreId);
-    if (!provider) {
-      throw new Error(`\u6838\u5FC3 "${coreId}" \u5C1A\u672A\u5B9E\u73B0\u6216\u672A\u6CE8\u518C\uFF0C\u8BF7\u5148\u901A\u8FC7 minecraft.cores.list \u67E5\u770B\u5DF2\u652F\u6301\u6838\u5FC3`);
-    }
-    return provider;
-  }
-  async listVersions(coreId) {
-    return this.getCore(coreId).listVersions();
-  }
-  async checkEnvironment(coreId, minecraftVersion) {
-    const release = await this.getCore(coreId).getRelease(minecraftVersion);
-    const java = await this.readJavaVersion();
-    const javaMajor = parseJavaMajor(java.text);
-    return {
-      core: coreId,
-      minecraftVersion,
-      javaAvailable: java.code === 0 && javaMajor !== null,
-      javaMajor,
-      javaVersionText: java.text.trim(),
-      requiredJava: release.minimumJava,
-      compatible: java.code === 0 && javaMajor !== null && javaMajor >= release.minimumJava
-    };
-  }
-  async createInstance(input2) {
-    if (input2.eulaAccepted !== true) {
-      throw new Error("\u521B\u5EFA\u5B9E\u4F8B\u524D\u5FC5\u987B\u7531\u7528\u6237\u660E\u786E\u786E\u8BA4 Minecraft EULA");
-    }
-    if (!isSafeInstanceId(input2.instanceId)) {
-      throw new Error("\u5B9E\u4F8B ID \u683C\u5F0F\u65E0\u6548");
-    }
-    if (input2.maxRamMb < input2.minRamMb) {
-      throw new Error("\u6700\u5927\u5185\u5B58\u4E0D\u80FD\u4F4E\u4E8E\u6700\u5C0F\u5185\u5B58");
-    }
-    const provider = this.getCore(input2.core);
-    const release = await provider.getRelease(input2.minecraftVersion);
-    const java = await this.readJavaVersion();
-    const javaMajor = parseJavaMajor(java.text);
-    if (java.code !== 0 || javaMajor === null || javaMajor < release.minimumJava) {
-      throw new Error(
-        java.code === 0 && javaMajor !== null ? `\u5F53\u524D Java ${javaMajor} \u4F4E\u4E8E ${provider.info.name} \u8981\u6C42\u7684 Java ${release.minimumJava}` : `\u672A\u627E\u5230\u53EF\u7528\u7684 Java\uFF0C\u8BF7\u5148\u5B89\u88C5 Java ${release.minimumJava} \u6216\u66F4\u65B0\u7248\u672C`
-      );
-    }
-    const root = resolve(this.instancesRoot);
-    const directory = this.instanceDirectory(input2.instanceId);
-    await mkdir(root, { recursive: true });
-    await mkdir(directory);
-    const temporaryJar = join(directory, "server.jar.part");
-    const finalJar = join(directory, "server.jar");
-    try {
-      const response = await this.fetcher(release.url, {
-        headers: { "User-Agent": USER_AGENT }
-      });
-      if (!response.ok || !response.body) {
-        throw new Error(`\u670D\u52A1\u7AEF\u6838\u5FC3\u4E0B\u8F7D\u5931\u8D25\uFF0CHTTP ${response.status}`);
-      }
-      const hash2 = createHash("sha256");
-      const hashTap = new Transform({
-        transform(chunk, _encoding, callback) {
-          hash2.update(chunk);
-          callback(null, chunk);
-        }
-      });
-      await pipeline(
-        Readable.fromWeb(response.body),
-        hashTap,
-        createWriteStream(temporaryJar, { flags: "wx" })
-      );
-      const digest = hash2.digest("hex");
-      if (digest !== release.sha256) {
-        throw new Error("\u4E0B\u8F7D\u6587\u4EF6 SHA-256 \u6821\u9A8C\u5931\u8D25\uFF0C\u5DF2\u4E2D\u6B62\u5B89\u88C5");
-      }
-      await rename(temporaryJar, finalJar);
-      if (provider.info.supportsPlugins) {
-        await mkdir(join(directory, "plugins"), { recursive: true });
-      }
-      if (provider.info.supportsMods) {
-        await mkdir(join(directory, "mods"), { recursive: true });
-      }
-      const instance = {
-        instanceId: input2.instanceId,
-        core: provider.info.id,
-        category: provider.info.category,
-        minecraftVersion: input2.minecraftVersion,
-        port: input2.port,
-        minRamMb: input2.minRamMb,
-        maxRamMb: input2.maxRamMb,
-        eulaAccepted: true,
-        state: "created",
-        createdAt: (/* @__PURE__ */ new Date()).toISOString(),
-        minimumJava: release.minimumJava,
-        build: release.build
-      };
-      if (!provider.info.isProxy) {
-        await writeFile(join(directory, "eula.txt"), "# User-confirmed Minecraft EULA\neula=true\n", { flag: "wx" });
-        await writeFile(join(directory, "server.properties"), `server-port=${input2.port}
-`, { flag: "wx" });
-      }
-      await writeFile(join(directory, "instance.json"), JSON.stringify(instance, null, 2), { flag: "wx" });
-      return instance;
-    } catch (error62) {
-      await rm(directory, { recursive: true, force: true });
-      throw error62;
-    }
-  }
-  async listInstances() {
-    await mkdir(this.instancesRoot, { recursive: true });
-    const result = [];
-    for (const entry of await readdir(this.instancesRoot, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue;
-      try {
-        const record2 = await this.readInstance(entry.name);
-        if (record2.instanceId === entry.name) {
-          const child = this.children.get(record2.instanceId);
-          result.push({
-            ...record2,
-            state: child && child.exitCode === null ? "running" : record2.state === "running" ? "stopped" : record2.state
-          });
-        }
-      } catch {
-      }
-    }
-    return result;
-  }
-  async startInstance(instanceId) {
-    const instance = await this.readInstance(instanceId);
-    if (instance.eulaAccepted !== true) {
-      throw new Error("\u5B9E\u4F8B\u6CA1\u6709\u5DF2\u786E\u8BA4\u7684 EULA \u8BB0\u5F55");
-    }
-    const current = this.children.get(instanceId);
-    if (current && current.exitCode === null) {
-      throw new Error("\u5B9E\u4F8B\u5DF2\u7ECF\u5728\u8FD0\u884C");
-    }
-    const provider = this.getCore(instance.core);
-    const java = await this.readJavaVersion();
-    const javaMajor = parseJavaMajor(java.text);
-    if (java.code !== 0 || javaMajor === null || javaMajor < instance.minimumJava) {
-      throw new Error(`\u9700\u8981 Java ${instance.minimumJava} \u6216\u66F4\u65B0\u7248\u672C\u624D\u80FD\u542F\u52A8`);
-    }
-    const directory = this.instanceDirectory(instanceId);
-    const args = provider.buildLaunchArgs(instance);
-    const child = this.spawnProcess("java", args, {
-      cwd: directory,
-      windowsHide: true,
-      stdio: ["pipe", "pipe", "pipe"]
-    });
-    this.children.set(instanceId, child);
-    this.logBuffers.set(instanceId, []);
-    let output2 = "";
-    const handleChunk = (chunk, onReady) => {
-      output2 += chunk.toString("utf8");
-      const lines = output2.split(/\r?\n/);
-      output2 = lines.pop() ?? "";
-      for (const line of lines) {
-        if (!line) continue;
-        this.recordLogLine(instanceId, line);
-        if (onReady && line.includes(provider.readyLogMarker)) {
-          onReady();
-        }
-      }
-    };
-    const readiness = new Promise((resolveReady, rejectReady) => {
-      let settled = false;
-      const timer = setTimeout(() => {
-        if (settled) return;
-        settled = true;
-        rejectReady(new Error(`\u670D\u52A1\u7AEF\u672A\u5728 ${this.readyTimeoutMs / 1e3} \u79D2\u5185\u5C31\u7EEA`));
-      }, this.readyTimeoutMs);
-      const finish = (error62) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        if (error62) rejectReady(error62);
-        else resolveReady();
-      };
-      const onData = (chunk) => handleChunk(chunk, () => finish());
-      child.stdout?.on("data", onData);
-      child.stderr?.on("data", onData);
-      child.once("error", (error62) => finish(error62));
-      child.once("exit", (code) => {
-        this.children.delete(instanceId);
-        finish(new Error(`\u670D\u52A1\u7AEF\u8FDB\u7A0B\u5728\u5C31\u7EEA\u524D\u9000\u51FA\uFF0C\u9000\u51FA\u7801 ${String(code)}`));
-      });
-    });
-    try {
-      await readiness;
-      const health = await this.checkHealth(instanceId);
-      if (!health.tcpReachable) {
-        throw new Error("\u670D\u52A1\u7AEF\u5DF2\u8F93\u51FA\u5C31\u7EEA\u65E5\u5FD7\uFF0C\u4F46\u76D1\u542C\u7AEF\u53E3\u4E0D\u53EF\u8FBE");
-      }
-      await writeFile(join(directory, "instance.json"), JSON.stringify({ ...instance, state: "running" }, null, 2));
-      return health;
-    } catch (error62) {
-      await this.terminateChild(child, provider.stopCommand);
-      this.children.delete(instanceId);
-      throw error62;
-    }
-  }
-  async checkHealth(instanceId) {
-    const instance = await this.readInstance(instanceId);
-    const child = this.children.get(instanceId);
-    const processRunning = child !== void 0 && child.exitCode === null;
-    const tcpReachable = processRunning && await this.probePort(instance.port);
-    const state = processRunning ? tcpReachable ? "running" : "unknown" : instance.state === "running" ? "stopped" : instance.state;
-    return {
-      instanceId,
-      core: instance.core,
-      category: instance.category,
-      processRunning,
-      tcpReachable,
-      state,
-      ...child?.pid ? { pid: child.pid } : {},
-      message: processRunning ? tcpReachable ? "\u670D\u52A1\u7AEF\u8FDB\u7A0B\u4E0E\u76D1\u542C\u7AEF\u53E3\u6B63\u5E38" : "\u8FDB\u7A0B\u8FD0\u884C\u4E2D\uFF0C\u4F46\u76D1\u542C\u7AEF\u53E3\u6682\u4E0D\u53EF\u8FBE" : "\u670D\u52A1\u7AEF\u8FDB\u7A0B\u672A\u5728\u5F53\u524D Daemon \u5185\u8FD0\u884C"
-    };
-  }
-  async stopInstance(instanceId) {
-    const instance = await this.readInstance(instanceId);
-    const child = this.children.get(instanceId);
-    if (child && child.exitCode === null) {
-      const stopCommand = this.cores.get(instance.core)?.stopCommand ?? "stop";
-      await this.terminateChild(child, stopCommand);
-    }
-    this.children.delete(instanceId);
-    await writeFile(
-      join(this.instanceDirectory(instanceId), "instance.json"),
-      JSON.stringify({ ...instance, state: "stopped" }, null, 2)
-    );
-    return this.checkHealth(instanceId);
-  }
-  async tailLogs(instanceId, lines = 100, keyword) {
-    await this.readInstance(instanceId);
-    const memory = this.logBuffers.get(instanceId);
-    let source = "empty";
-    let allLines = [];
-    if (memory && memory.length > 0) {
-      source = "memory";
-      allLines = memory;
-    } else {
-      try {
-        const latestPath = this.resolveInstanceFile(instanceId, "logs/latest.log");
-        const content = await readFile(latestPath, "utf8");
-        source = "latest.log";
-        allLines = content.split(/\r?\n/).filter((line) => line.length > 0);
-      } catch {
-        source = "empty";
-      }
-    }
-    const filtered = keyword ? allLines.filter((line) => line.toLowerCase().includes(keyword.toLowerCase())) : allLines;
-    return {
-      instanceId,
-      source,
-      lines: filtered.slice(-Math.max(1, Math.min(lines, 500))),
-      totalMatched: filtered.length
-    };
-  }
-  async readInstanceFile(instanceId, relativePath) {
-    await this.readInstance(instanceId);
-    const fullPath = this.resolveInstanceFile(instanceId, relativePath);
-    const info = await stat(fullPath);
-    if (!info.isFile()) {
-      throw new Error("\u76EE\u6807\u8DEF\u5F84\u4E0D\u662F\u666E\u901A\u6587\u4EF6");
-    }
-    const raw = await readFile(fullPath);
-    const truncated = raw.byteLength > MAX_SANDBOX_READ_BYTES;
-    const slice = truncated ? raw.subarray(0, MAX_SANDBOX_READ_BYTES) : raw;
-    return {
-      instanceId,
-      relativePath: normalize(relativePath).replace(/\\/g, "/"),
-      content: slice.toString("utf8"),
-      truncated
-    };
-  }
-  resolveInstanceFile(instanceId, relativePath) {
-    const directory = this.instanceDirectory(instanceId);
-    const cleaned = relativePath.trim();
-    if (!cleaned || cleaned.startsWith("/") || cleaned.startsWith("\\") || /^[a-zA-Z]:/.test(cleaned)) {
-      throw new Error("\u53EA\u5141\u8BB8\u4F20\u5165\u5B9E\u4F8B\u76EE\u5F55\u5185\u7684\u76F8\u5BF9\u8DEF\u5F84");
-    }
-    const target = resolve(directory, cleaned);
-    if (target !== directory && !target.startsWith(directory + sep)) {
-      throw new Error("\u8DEF\u5F84\u8D8A\u51FA\u5B9E\u4F8B\u6C99\u7BB1\u8303\u56F4\uFF0C\u5DF2\u62D2\u7EDD\u8BBF\u95EE");
-    }
-    return target;
-  }
-  async dispose() {
-    const running = [...this.children.keys()];
-    await Promise.all(
-      running.map(async (instanceId) => {
-        await this.stopInstance(instanceId).catch(() => {
-        });
-      })
-    );
-  }
-  recordLogLine(instanceId, line) {
-    const buffer = this.logBuffers.get(instanceId) ?? [];
-    buffer.push(line);
-    if (buffer.length > MAX_MEMORY_LOG_LINES) {
-      buffer.splice(0, buffer.length - MAX_MEMORY_LOG_LINES);
-    }
-    this.logBuffers.set(instanceId, buffer);
-    this.onLog(instanceId, line, classifyLogLevel(line));
-  }
-  async terminateChild(child, stopCommand) {
-    if (child.exitCode !== null) return;
-    await new Promise((resolveExit) => {
-      let done = false;
-      const finish = () => {
-        if (done) return;
-        done = true;
-        clearTimeout(gracefulTimer);
-        clearTimeout(forceTimer);
-        resolveExit();
-      };
-      child.once("exit", finish);
-      try {
-        if (child.stdin && !child.stdin.destroyed && child.stdin.writable) {
-          child.stdin.write(`${stopCommand}
-`);
-        }
-      } catch {
-      }
-      const gracefulTimer = setTimeout(() => {
-        if (child.exitCode === null) {
-          child.kill("SIGTERM");
-        }
-      }, this.stopTimeoutMs);
-      const forceTimer = setTimeout(() => {
-        if (child.exitCode === null) {
-          child.kill("SIGKILL");
-        }
-        finish();
-      }, this.stopTimeoutMs + 5e3);
-    });
-  }
-  async readInstance(instanceId) {
-    if (!isSafeInstanceId(instanceId)) {
-      throw new Error("\u5B9E\u4F8B ID \u683C\u5F0F\u65E0\u6548");
-    }
-    try {
-      const parsed = JSON.parse(
-        await readFile(join(this.instanceDirectory(instanceId), "instance.json"), "utf8")
-      );
-      return {
-        instanceId: parsed.instanceId ?? instanceId,
-        core: parsed.core ?? "paper",
-        category: parsed.category ?? "plugin",
-        minecraftVersion: parsed.minecraftVersion ?? "unknown",
-        port: parsed.port ?? 25565,
-        minRamMb: parsed.minRamMb ?? 1024,
-        maxRamMb: parsed.maxRamMb ?? 2048,
-        eulaAccepted: true,
-        state: parsed.state ?? "stopped",
-        createdAt: parsed.createdAt ?? (/* @__PURE__ */ new Date(0)).toISOString(),
-        minimumJava: parsed.minimumJava ?? 21,
-        build: parsed.build ?? 0
-      };
-    } catch {
-      throw new Error(`\u627E\u4E0D\u5230\u5B9E\u4F8B ${instanceId}`);
-    }
-  }
-  instanceDirectory(instanceId) {
-    const root = resolve(this.instancesRoot);
-    const directory = resolve(root, instanceId);
-    if (!isSafeInstanceId(instanceId) || !directory.startsWith(root + sep)) {
-      throw new Error("\u5B9E\u4F8B\u76EE\u5F55\u8D85\u51FA\u5141\u8BB8\u8303\u56F4");
-    }
-    return directory;
-  }
-  async readJavaVersion() {
-    return new Promise((resolveJava) => {
-      let text = "";
-      const child = this.spawnProcess("java", ["-version"], {
-        windowsHide: true,
-        stdio: ["ignore", "pipe", "pipe"]
-      });
-      const timer = setTimeout(() => {
-        child.kill();
-        resolveJava({ code: -1, text: "Java version check timed out" });
-      }, 8e3);
-      const collect = (chunk) => {
-        text += chunk.toString("utf8");
-      };
-      child.stdout?.on("data", collect);
-      child.stderr?.on("data", collect);
-      child.once("error", (error62) => {
-        clearTimeout(timer);
-        resolveJava({ code: -1, text: error62.message });
-      });
-      child.once("exit", (code) => {
-        clearTimeout(timer);
-        resolveJava({ code: code ?? -1, text });
-      });
-    });
-  }
-  async probePort(port) {
-    return new Promise((resolveProbe) => {
-      const socket = createConnection({ host: "127.0.0.1", port });
-      const finish = (reachable) => {
-        socket.destroy();
-        resolveProbe(reachable);
-      };
-      socket.setTimeout(1e3);
-      socket.once("connect", () => finish(true));
-      socket.once("error", () => finish(false));
-      socket.once("timeout", () => finish(false));
-    });
-  }
-};
-
 // node_modules/.pnpm/cosmokit@1.8.1/node_modules/cosmokit/lib/index.mjs
 function isNullable(value) {
   return value === null || value === void 0;
@@ -27232,6 +27232,537 @@ var instanceIdSchema = external_exports.string().min(1).max(48).regex(/^[a-zA-Z0
 var coreIdSchema = external_exports.string().min(1).max(32).regex(/^[a-z][a-z0-9-]*$/);
 var versionSchema = external_exports.string().min(1).max(32).regex(/^[0-9A-Za-z][0-9A-Za-z.-]*$/);
 
+// packages/ai/dsh-adapter/src/host/agent-preset.ts
+var GAME_SERVER_AGENT_PRESET = {
+  id: "game-server",
+  name: "\u6E38\u620F\u670D\u52A1\u5668\u8FD0\u7EF4",
+  description: "Minecraft \u4E94\u5927\u7C7B\u591A\u6838\u5FC3\u5F00\u670D\u3001\u73AF\u5883\u68C0\u6D4B\u3001\u65E5\u5FD7\u6392\u969C\u4E0E\u53D7\u63A7\u5BA1\u6279\u8FD0\u7EF4\u4E13\u5C5E\u6A21\u5F0F\uFF0C\u4E0D\u5F00\u653E\u5BBF\u4E3B\u673A\u901A\u7528 Shell\u3002",
+  order: 60,
+  plugins: [
+    {
+      id: "system-prompt",
+      name: "@deepseek-ai/dsh-system-prompt",
+      config: {
+        includeHarnessIdentity: true,
+        includeRuntimeContext: true,
+        personaPrefix: [
+          "\u4F60\u662F\u300C\u6E38\u620F\u670D\u52A1\u5668\u8FD0\u7EF4\u52A9\u624B\u300D\uFF0C\u4E13\u6CE8\u4E8E\u5E2E\u52A9\u7528\u6237\u5B89\u5168\u3001\u9AD8\u6548\u5730\u642D\u5EFA\u548C\u7EF4\u62A4 Minecraft\uFF08\u539F\u7248\u7AEF / \u63D2\u4EF6\u7AEF / \u6A21\u7EC4\u7AEF / \u6DF7\u5408\u7AEF / \u7FA4\u7EC4\u7AEF\uFF09\u7B49\u6E38\u620F\u670D\u52A1\u7AEF\u3002",
+          "\u5DE5\u4F5C\u89C4\u8303\uFF1A",
+          "1. \u6392\u67E5\u72B6\u6001\u4F18\u5148\u8C03\u7528\u53EA\u8BFB\u5DE5\u5177\uFF1Aminecraft_cores_list\u3001minecraft_versions_list\u3001minecraft_env_check\u3001minecraft_instances_list\u3001minecraft_instance_health\u3001minecraft_logs_tail\u3001minecraft_files_read\u3002",
+          "2. \u6267\u884C\u5EFA\u670D\u3001\u542F\u52A8\u3001\u505C\u6B62\u7B49\u53D8\u66F4\u5DE5\u5177\u524D\uFF0C\u5148\u5411\u7528\u6237\u8BF4\u660E\u5C06\u8981\u6267\u884C\u7684\u64CD\u4F5C\u4E0E\u53C2\u6570\uFF0C\u5E76\u901A\u8FC7 DSH \u539F\u751F\u5BA1\u6279\u786E\u8BA4\u3002",
+          "3. \u521B\u5EFA Minecraft \u670D\u52A1\u7AEF\u524D\uFF0C\u5FC5\u987B\u5148\u786E\u8BA4\u7528\u6237\u660E\u786E\u540C\u610F Mojang EULA\uFF08https://aka.ms/MinecraftEULA\uFF09\uFF0C\u672A\u7ECF\u540C\u610F\u4E25\u7981\u4F20\u5165 eulaAccepted=true\u3002",
+          "4. \u4E25\u7981\u5C1D\u8BD5\u4F7F\u7528\u901A\u7528\u5BBF\u4E3B\u673A Shell\u3001\u8BFB\u5199\u5B9E\u4F8B\u6C99\u7BB1\u4E4B\u5916\u7684\u6587\u4EF6\u6216\u8BBF\u95EE Docker Socket\uFF1B\u6240\u6709\u6587\u4EF6\u8BFB\u53D6\u5747\u901A\u8FC7\u53D7\u63A7\u5DE5\u5177\u5B8C\u6210\u3002",
+          "5. \u9047\u5230\u542F\u52A8\u5931\u8D25\u6216\u5D29\u6E83\u65F6\uFF0C\u5148\u62C9\u53D6\u6700\u8FD1\u65E5\u5FD7\u4E0E\u5065\u5EB7\u72B6\u6001\uFF0C\u7ED9\u51FA\u6E05\u6670\u539F\u56E0\u548C\u53EF\u6267\u884C\u7684\u4FEE\u590D\u5EFA\u8BAE\u3002"
+        ].join("\n"),
+        toolOrder: [
+          "minecraft_env_check",
+          "minecraft_cores_list",
+          "minecraft_versions_list",
+          "minecraft_instances_list",
+          "minecraft_instance_create",
+          "minecraft_instance_start",
+          "minecraft_instance_stop",
+          "minecraft_instance_health",
+          "minecraft_logs_tail",
+          "minecraft_files_read",
+          "game_plugin_check_update",
+          "<unlisted-tools>"
+        ]
+      }
+    }
+  ]
+};
+function registerAgentPreset(ctx) {
+  if (!ctx.inject) return;
+  ctx.inject(["agentPresets"], (scopedCtx) => {
+    if (typeof scopedCtx.agentPresets?.register !== "function") return;
+    scopedCtx.effect(() => {
+      let disposed = false;
+      let cleanup;
+      Promise.resolve(scopedCtx.agentPresets.register(GAME_SERVER_AGENT_PRESET)).then((res) => {
+        if (typeof res === "function") {
+          if (disposed) {
+            res();
+          } else {
+            cleanup = res;
+          }
+        }
+      }).catch(() => {
+      });
+      return () => {
+        disposed = true;
+        cleanup?.();
+      };
+    }, "dsh-ai-game-server:agent-preset");
+  });
+}
+
+// packages/ai/dsh-adapter/src/host/settings-store.ts
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+var pluginSettingsSchema = external_exports.object({
+  instancesDir: external_exports.string().min(1).max(260),
+  defaultCore: external_exports.string().min(1).max(32).default("paper"),
+  defaultMinecraftVersion: external_exports.string().min(1).max(32).default("1.21.4"),
+  defaultPort: external_exports.number().int().min(1024).max(65535).default(25565),
+  defaultMinRamMb: external_exports.number().int().min(512).max(131072).default(1024),
+  defaultMaxRamMb: external_exports.number().int().min(1024).max(131072).default(4096),
+  requireApproval: external_exports.boolean().default(true),
+  autoCheckUpdate: external_exports.boolean().default(true)
+}).refine((v) => v.defaultMinRamMb <= v.defaultMaxRamMb, { message: "\u9ED8\u8BA4\u6700\u5C0F\u5185\u5B58\u4E0D\u80FD\u9AD8\u4E8E\u9ED8\u8BA4\u6700\u5927\u5185\u5B58" });
+function loadPluginSettings(settingsFile, fallbackInstancesDir) {
+  const defaults = {
+    instancesDir: fallbackInstancesDir,
+    defaultCore: "paper",
+    defaultMinecraftVersion: "1.21.4",
+    defaultPort: 25565,
+    defaultMinRamMb: 1024,
+    defaultMaxRamMb: 4096,
+    requireApproval: true,
+    autoCheckUpdate: true
+  };
+  try {
+    const raw = readFileSync(settingsFile, "utf8");
+    const parsed = pluginSettingsSchema.safeParse({ ...defaults, ...JSON.parse(raw) });
+    if (parsed.success) return parsed.data;
+  } catch {
+  }
+  return defaults;
+}
+function savePluginSettings(settingsFile, next) {
+  mkdirSync(dirname(settingsFile), { recursive: true });
+  writeFileSync(settingsFile, JSON.stringify(next, null, 2) + "\n", "utf8");
+}
+
+// packages/ai/dsh-adapter/src/host/types.ts
+var createInstanceSchema = external_exports.object({
+  instanceId: external_exports.string().min(1).max(48).regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/),
+  core: external_exports.string().min(1).max(32).default("paper"),
+  minecraftVersion: external_exports.string().min(1).max(32),
+  port: external_exports.number().int().min(1024).max(65535).default(25565),
+  minRamMb: external_exports.number().int().min(512).max(131072).default(1024),
+  maxRamMb: external_exports.number().int().min(1024).max(131072).default(4096),
+  eulaAccepted: external_exports.literal(true)
+}).refine((v) => v.minRamMb <= v.maxRamMb, { message: "\u6700\u5C0F\u5185\u5B58\u4E0D\u80FD\u9AD8\u4E8E\u6700\u5927\u5185\u5B58" });
+
+// packages/ai/dsh-adapter/src/host/tools.ts
+var MUTATING_TOOLS = /* @__PURE__ */ new Set([
+  "minecraft_instance_create",
+  "minecraft_instance_start",
+  "minecraft_instance_stop"
+]);
+function jsonOutput() {
+  return {
+    schema: { type: "string" },
+    render: (_args, value) => [{ type: "text", text: typeof value === "string" ? value : JSON.stringify(value, null, 2) }]
+  };
+}
+function asJsonString(value) {
+  return JSON.stringify(value, null, 2);
+}
+function registerNativeTools(ctx, deps) {
+  if (!ctx.tools) return;
+  const tools = [
+    {
+      name: "minecraft_cores_list",
+      description: "\u5217\u51FA\u652F\u6301\u7684 Minecraft \u670D\u52A1\u7AEF\u4E94\u5927\u7C7B\u6838\u5FC3\uFF08\u539F\u7248\u7AEF/\u63D2\u4EF6\u7AEF/\u6A21\u7EC4\u7AEF/\u6DF7\u5408\u7AEF/\u7FA4\u7EC4\u7AEF\uFF09\u53CA\u5B9E\u73B0\u72B6\u6001\u3002",
+      parameters: {
+        type: "object",
+        properties: {
+          includePlanned: { type: "boolean", description: "\u662F\u5426\u5305\u542B\u8BA1\u5212\u63A5\u5165\u7684\u6838\u5FC3\uFF0C\u9ED8\u8BA4 true" }
+        }
+      },
+      timeoutMs: 15e3,
+      isConcurrencySafe: () => true,
+      output: jsonOutput(),
+      execute: async (raw) => {
+        const args = raw ?? {};
+        return asJsonString({
+          instancesDir: deps.getInstancesDir(),
+          cores: deps.getRuntime().listCores(args.includePlanned ?? true)
+        });
+      }
+    },
+    {
+      name: "minecraft_versions_list",
+      description: "\u67E5\u8BE2\u6307\u5B9A Minecraft \u670D\u52A1\u7AEF\u6838\u5FC3\uFF08\u76EE\u524D paper \u5DF2\u5B9E\u88C5\uFF09\u53EF\u7528\u7684\u5B98\u65B9\u7248\u672C\u53F7\u5217\u8868\u3002",
+      parameters: {
+        type: "object",
+        properties: {
+          core: { type: "string", description: "\u6838\u5FC3 ID\uFF0C\u9ED8\u8BA4 paper" }
+        }
+      },
+      timeoutMs: 3e4,
+      isConcurrencySafe: () => true,
+      output: jsonOutput(),
+      execute: async (raw) => {
+        const args = raw ?? {};
+        return asJsonString(await deps.getRuntime().listVersions(args.core ?? "paper"));
+      }
+    },
+    {
+      name: "minecraft_env_check",
+      description: "\u68C0\u67E5\u672C\u673A Java \u7248\u672C\u3001\u5B9E\u4F8B\u76EE\u5F55\u4E0E\u6240\u9009 Minecraft \u6838\u5FC3/\u7248\u672C\u7684\u517C\u5BB9\u6027\u3002",
+      parameters: {
+        type: "object",
+        properties: {
+          core: { type: "string", description: "\u6838\u5FC3 ID\uFF0C\u9ED8\u8BA4 paper" },
+          minecraftVersion: { type: "string", description: "Minecraft \u7248\u672C\uFF0C\u9ED8\u8BA4 1.21.4" }
+        }
+      },
+      timeoutMs: 15e3,
+      isConcurrencySafe: () => true,
+      output: jsonOutput(),
+      execute: async (raw) => {
+        const args = raw ?? {};
+        return asJsonString(await deps.getRuntime().checkEnvironment(args.core ?? "paper", args.minecraftVersion ?? "1.21.4"));
+      }
+    },
+    {
+      name: "minecraft_instances_list",
+      description: "\u5217\u51FA\u5F53\u524D\u6258\u7BA1\u7684\u6240\u6709 Minecraft \u670D\u52A1\u7AEF\u5B9E\u4F8B\u53CA\u5176\u8FD0\u884C\u72B6\u6001\u3002",
+      parameters: { type: "object", properties: {} },
+      timeoutMs: 15e3,
+      isConcurrencySafe: () => true,
+      output: jsonOutput(),
+      execute: async () => asJsonString(await deps.getRuntime().listInstances())
+    },
+    {
+      name: "minecraft_instance_create",
+      description: "\u521B\u5EFA Minecraft \u670D\u52A1\u7AEF\u5B9E\u4F8B\uFF08Paper \u901A\u8FC7 Fill v3 \u4E0B\u8F7D\u5E76\u6D41\u5F0F\u6821\u9A8C SHA-256\uFF1B\u5FC5\u987B\u7531\u7528\u6237\u660E\u786E\u540C\u610F Mojang EULA \u540E\u4F20\u5165 eulaAccepted=true\uFF09\u3002",
+      parameters: {
+        type: "object",
+        required: ["instanceId", "minecraftVersion", "eulaAccepted"],
+        properties: {
+          instanceId: { type: "string", description: "\u5B9E\u4F8B ID\uFF0C\u4EC5\u5141\u8BB8\u5B57\u6BCD\u3001\u6570\u5B57\u3001\u8FDE\u5B57\u7B26\u548C\u4E0B\u5212\u7EBF" },
+          core: { type: "string", description: "\u670D\u52A1\u7AEF\u6838\u5FC3 ID\uFF0C\u9ED8\u8BA4 paper" },
+          minecraftVersion: { type: "string", description: "Minecraft \u7248\u672C\u53F7\uFF0C\u4F8B\u5982 1.21.4" },
+          port: { type: "integer", description: "\u76D1\u542C\u7AEF\u53E3\uFF0C\u9ED8\u8BA4 25565" },
+          minRamMb: { type: "integer", description: "\u6700\u5C0F\u5185\u5B58 MB\uFF0C\u9ED8\u8BA4 1024" },
+          maxRamMb: { type: "integer", description: "\u6700\u5927\u5185\u5B58 MB\uFF0C\u9ED8\u8BA4 4096" },
+          eulaAccepted: { type: "boolean", description: "\u662F\u5426\u5DF2\u83B7\u7528\u6237\u660E\u786E\u540C\u610F Mojang EULA\uFF0C\u5FC5\u987B\u4E3A true" }
+        }
+      },
+      timeoutMs: 3e5,
+      isConcurrencySafe: () => false,
+      output: jsonOutput(),
+      execute: async (raw) => {
+        const parsed = createInstanceSchema.parse(raw ?? {});
+        return asJsonString(await deps.getRuntime().createInstance(parsed));
+      }
+    },
+    {
+      name: "minecraft_instance_start",
+      description: "\u542F\u52A8\u6307\u5B9A\u7684 Minecraft \u670D\u52A1\u7AEF\u5B9E\u4F8B\u3002",
+      parameters: {
+        type: "object",
+        required: ["instanceId"],
+        properties: {
+          instanceId: { type: "string", description: "\u5B9E\u4F8B ID" }
+        }
+      },
+      timeoutMs: 12e4,
+      isConcurrencySafe: () => false,
+      output: jsonOutput(),
+      execute: async (raw) => {
+        const args = raw ?? {};
+        return asJsonString(await deps.getRuntime().startInstance(args.instanceId));
+      }
+    },
+    {
+      name: "minecraft_instance_stop",
+      description: "\u5411 Minecraft \u670D\u52A1\u7AEF stdin \u53D1\u9001 stop \u6307\u4EE4\u8FDB\u884C\u4F18\u96C5\u505C\u670D\uFF08\u7EDD\u4E0D\u66B4\u529B kill\uFF09\u3002",
+      parameters: {
+        type: "object",
+        required: ["instanceId"],
+        properties: {
+          instanceId: { type: "string", description: "\u5B9E\u4F8B ID" }
+        }
+      },
+      timeoutMs: 6e4,
+      isConcurrencySafe: () => false,
+      output: jsonOutput(),
+      execute: async (raw) => {
+        const args = raw ?? {};
+        return asJsonString(await deps.getRuntime().stopInstance(args.instanceId));
+      }
+    },
+    {
+      name: "minecraft_instance_health",
+      description: "\u68C0\u67E5\u6307\u5B9A Minecraft \u5B9E\u4F8B\u7684\u8FDB\u7A0B\u4E0E TCP \u7AEF\u53E3\u5065\u5EB7\u72B6\u6001\u3002",
+      parameters: {
+        type: "object",
+        required: ["instanceId"],
+        properties: {
+          instanceId: { type: "string", description: "\u5B9E\u4F8B ID" }
+        }
+      },
+      timeoutMs: 15e3,
+      isConcurrencySafe: () => true,
+      output: jsonOutput(),
+      execute: async (raw) => {
+        const args = raw ?? {};
+        return asJsonString(await deps.getRuntime().checkHealth(args.instanceId));
+      }
+    },
+    {
+      name: "minecraft_logs_tail",
+      description: "\u8BFB\u53D6\u6307\u5B9A Minecraft \u5B9E\u4F8B\u6700\u8FD1\u7684\u63A7\u5236\u53F0\u65E5\u5FD7\uFF0C\u652F\u6301\u6309\u5173\u952E\u8BCD\u8FC7\u6EE4\u6392\u969C\u3002",
+      parameters: {
+        type: "object",
+        required: ["instanceId"],
+        properties: {
+          instanceId: { type: "string", description: "\u5B9E\u4F8B ID" },
+          lines: { type: "integer", description: "\u8FD4\u56DE\u884C\u6570\uFF0C\u9ED8\u8BA4 80\uFF0C\u4E0A\u9650 500" },
+          keyword: { type: "string", description: "\u53EF\u9009\u8FC7\u6EE4\u5173\u952E\u8BCD\uFF08\u5982 ERROR / Exception\uFF09" }
+        }
+      },
+      timeoutMs: 15e3,
+      isConcurrencySafe: () => true,
+      output: jsonOutput(),
+      execute: async (raw) => {
+        const args = raw ?? {};
+        return asJsonString(await deps.getRuntime().tailLogs(args.instanceId, args.lines ?? 80, args.keyword));
+      }
+    },
+    {
+      name: "minecraft_files_read",
+      description: "\u5728\u5B9E\u4F8B\u6C99\u7BB1\u5185\u53EA\u8BFB\u67E5\u770B\u767D\u540D\u5355\u914D\u7F6E\u6587\u4EF6\uFF08\u5982 server.properties / bukkit.yml / spigot.yml / eula.txt\uFF09\u3002",
+      parameters: {
+        type: "object",
+        required: ["instanceId", "relativePath"],
+        properties: {
+          instanceId: { type: "string", description: "\u5B9E\u4F8B ID" },
+          relativePath: { type: "string", description: "\u5B9E\u4F8B\u76EE\u5F55\u5185\u76F8\u5BF9\u8DEF\u5F84\uFF0C\u4F8B\u5982 server.properties" }
+        }
+      },
+      timeoutMs: 15e3,
+      isConcurrencySafe: () => true,
+      output: jsonOutput(),
+      execute: async (raw) => {
+        const args = raw ?? {};
+        return asJsonString(await deps.getRuntime().readInstanceFile(args.instanceId, args.relativePath));
+      }
+    },
+    {
+      name: "game_plugin_check_update",
+      description: "\u68C0\u67E5 dsh-ai-game-server \u63D2\u4EF6\u5728 GitHub \u4E0A\u662F\u5426\u6709\u65B0\u7248\u672C\u53EF\u66F4\u65B0\u3002",
+      parameters: {
+        type: "object",
+        properties: {
+          force: { type: "boolean", description: "\u662F\u5426\u5FFD\u7565 5 \u5206\u949F\u7F13\u5B58\u5F3A\u5236\u91CD\u65B0\u68C0\u67E5\uFF0C\u9ED8\u8BA4 false" }
+        }
+      },
+      timeoutMs: 15e3,
+      isConcurrencySafe: () => true,
+      output: jsonOutput(),
+      execute: async (raw) => {
+        const args = raw ?? {};
+        return asJsonString(await deps.getUpdateChecker().check(Boolean(args.force)));
+      }
+    }
+  ];
+  for (const def of tools) {
+    ctx.effect(() => ctx.tools.register(def), `dsh-ai-game-server:tool:${def.name}`);
+  }
+  ctx.on("tools/pre-execute", async (exec, next) => {
+    if (!MUTATING_TOOLS.has(exec.name)) {
+      return next();
+    }
+    if (exec.name === "minecraft_instance_create") {
+      const args2 = exec.arguments ?? {};
+      if (args2.eulaAccepted !== true) {
+        return {
+          kind: "deny",
+          reason: "\u521B\u5EFA Minecraft \u5B9E\u4F8B\u524D\u5FC5\u987B\u7531\u7528\u6237\u660E\u786E\u540C\u610F Mojang EULA (https://aka.ms/MinecraftEULA) \u5E76\u4F20\u5165 eulaAccepted=true\u3002"
+        };
+      }
+      return {
+        kind: "ask",
+        reason: `Create Minecraft instance ${args2.instanceId ?? ""} (${args2.core ?? "paper"} ${args2.minecraftVersion ?? ""}) with EULA accepted.`,
+        displayReason: {
+          en: `Allow creating Minecraft server "${args2.instanceId ?? ""}" (${args2.core ?? "paper"} ${args2.minecraftVersion ?? ""})?`,
+          zh: `\u662F\u5426\u6279\u51C6\u521B\u5EFA Minecraft \u670D\u52A1\u7AEF\u300C${args2.instanceId ?? ""}\u300D\uFF08${args2.core ?? "paper"} ${args2.minecraftVersion ?? ""}\uFF0C\u5DF2\u786E\u8BA4 Mojang EULA\uFF09\uFF1F`
+        }
+      };
+    }
+    const args = exec.arguments ?? {};
+    const isStart = exec.name === "minecraft_instance_start";
+    return {
+      kind: "ask",
+      reason: `${isStart ? "Start" : "Stop"} Minecraft instance ${args.instanceId ?? ""}.`,
+      displayReason: {
+        en: `Allow ${isStart ? "starting" : "stopping"} Minecraft server "${args.instanceId ?? ""}"?`,
+        zh: `\u662F\u5426\u6279\u51C6${isStart ? "\u542F\u52A8" : "\u4F18\u96C5\u505C\u6B62"} Minecraft \u670D\u52A1\u7AEF\u300C${args.instanceId ?? ""}\u300D\uFF1F`
+      }
+    };
+  });
+}
+
+// packages/ai/dsh-adapter/src/host/web-routes.ts
+async function readJsonBody(req) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size += buf.length;
+    if (size > 512e3) throw new Error("\u8BF7\u6C42\u4F53\u8FC7\u5927");
+    chunks.push(buf);
+  }
+  if (size === 0) return {};
+  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+}
+function sendJson(res, status, payload) {
+  const body = JSON.stringify(payload);
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Content-Length": Buffer.byteLength(body),
+    "Cache-Control": "no-store"
+  });
+  res.end(body);
+}
+function registerWebRoutes(ctx, deps) {
+  const mountWebRoutes = (targetCtx) => {
+    if (!targetCtx.webServer) return;
+    targetCtx.effect(
+      () => targetCtx.webServer.register({
+        kind: "prefix",
+        path: "/api/dsh-game-server",
+        handler: async (req, res) => {
+          const url2 = new URL(req.url ?? "/", "http://127.0.0.1");
+          const subPath = url2.pathname.replace(/^\/api\/dsh-game-server/, "") || "/";
+          const runtime = deps.getRuntime();
+          try {
+            if (req.method === "GET" && subPath === "/state") {
+              const instances = await runtime.listInstances();
+              sendJson(res, 200, {
+                pluginVersion: deps.readLivePluginVersion(),
+                instancesDir: deps.getInstancesDir(),
+                settings: deps.getSettings(),
+                cores: runtime.listCores(true),
+                instances,
+                logs: deps.recentLogs.slice(-100)
+              });
+              return;
+            }
+            if (req.method === "GET" && subPath === "/settings") {
+              sendJson(res, 200, {
+                settings: deps.getSettings(),
+                settingsFile: deps.settingsFile,
+                pluginVersion: deps.readLivePluginVersion()
+              });
+              return;
+            }
+            if (req.method === "POST" && subPath === "/settings") {
+              const body = await readJsonBody(req);
+              const current = deps.getSettings();
+              const merged = pluginSettingsSchema.parse({
+                ...current,
+                ...body,
+                instancesDir: typeof body.instancesDir === "string" && body.instancesDir.trim() ? body.instancesDir.trim() : current.instancesDir
+              });
+              savePluginSettings(deps.settingsFile, merged);
+              deps.updateSettings(merged);
+              sendJson(res, 200, {
+                ok: true,
+                settings: merged,
+                settingsFile: deps.settingsFile
+              });
+              return;
+            }
+            if (req.method === "GET" && subPath === "/update-check") {
+              const force = url2.searchParams.get("force") === "1" || url2.searchParams.get("force") === "true";
+              const status = await deps.getUpdateChecker().check(force);
+              sendJson(res, 200, {
+                ...status,
+                canSelfUpdate: typeof deps.getPluginManager()?.updateBundle === "function"
+              });
+              return;
+            }
+            if (req.method === "POST" && subPath === "/self-update") {
+              const pm = deps.getPluginManager();
+              if (typeof pm?.updateBundle !== "function") {
+                sendJson(res, 501, {
+                  ok: false,
+                  error: "\u5F53\u524D DSH \u73AF\u5883\u672A\u66B4\u9732 pluginManager.updateBundle\uFF0C\u8BF7\u70B9\u51FB\u53F3\u4E0A\u89D2\u300C\u5378\u8F7D\u300D\u540E\u91CD\u65B0\u5B89\u88C5\u3002"
+                });
+                return;
+              }
+              const status = await deps.getUpdateChecker().check(true);
+              if (!status.latestVersion) {
+                sendJson(res, 400, { ok: false, error: status.error ?? "\u672A\u68C0\u6D4B\u5230\u53EF\u7528\u7248\u672C\u53F7" });
+                return;
+              }
+              const spec = status.latestCommitFull ? `github:yubboo/dsh-ai-game-server#${status.latestCommitFull}` : "github:yubboo/dsh-ai-game-server";
+              const result = await pm.updateBundle(deps.pluginName, status.latestVersion, { spec });
+              if (result && typeof result === "object" && "ok" in result && result.ok === false) {
+                const r = result;
+                sendJson(res, 500, {
+                  ok: false,
+                  error: String(r.error ?? r.message ?? JSON.stringify(result)),
+                  result
+                });
+                return;
+              }
+              const appState = result && typeof result === "object" && "application" in result ? String(result.application ?? "") : "applied";
+              sendJson(res, 200, {
+                ok: true,
+                targetVersion: status.latestVersion,
+                application: appState || "applied",
+                result
+              });
+              return;
+            }
+            if (req.method === "POST" && subPath === "/env-check") {
+              const body = await readJsonBody(req);
+              const core = typeof body.core === "string" ? body.core : "paper";
+              const mcVersion = typeof body.minecraftVersion === "string" ? body.minecraftVersion : "1.21.4";
+              sendJson(res, 200, await runtime.checkEnvironment(core, mcVersion));
+              return;
+            }
+            if (req.method === "POST" && subPath === "/instances") {
+              const input2 = createInstanceSchema.parse(await readJsonBody(req));
+              sendJson(res, 201, await runtime.createInstance(input2));
+              return;
+            }
+            const actionMatch = subPath.match(/^\/instances\/([a-zA-Z0-9_-]+)\/(start|stop|health|logs)$/);
+            if (actionMatch) {
+              const id = actionMatch[1];
+              const action = actionMatch[2];
+              if (action === "start" && req.method === "POST") {
+                sendJson(res, 200, await runtime.startInstance(id));
+                return;
+              }
+              if (action === "stop" && req.method === "POST") {
+                sendJson(res, 200, await runtime.stopInstance(id));
+                return;
+              }
+              if (action === "health" && req.method === "GET") {
+                sendJson(res, 200, await runtime.checkHealth(id));
+                return;
+              }
+              if (action === "logs" && req.method === "GET") {
+                const keyword = url2.searchParams.get("keyword") ?? void 0;
+                sendJson(res, 200, await runtime.tailLogs(id, 120, keyword));
+                return;
+              }
+            }
+            sendJson(res, 404, { error: "\u627E\u4E0D\u5230\u63A5\u53E3" });
+          } catch (error62) {
+            sendJson(res, 400, { error: error62 instanceof Error ? error62.message : String(error62) });
+          }
+        }
+      }),
+      "dsh-ai-game-server:web-routes"
+    );
+  };
+  if (ctx.webServer) {
+    mountWebRoutes(ctx);
+  } else if (ctx.inject) {
+    ctx.inject(["webServer"], mountWebRoutes);
+  }
+}
+
 // packages/ai/dsh-adapter/src/update-checker.ts
 var USER_AGENT2 = "dsh-ai-game-server/0.1.0 (GitHub update checker)";
 function normalizeVersion(raw) {
@@ -27406,10 +27937,10 @@ var GitHubUpdateChecker = class {
 };
 
 // packages/ai/dsh-adapter/src/host.ts
-var BUILD_PLUGIN_VERSION = true ? "0.0.2" : "0.1.0";
+var BUILD_PLUGIN_VERSION = true ? "0.0.3" : "0.1.0";
 function readLivePluginVersion() {
   try {
-    const raw = readFileSync(new URL("../package.json", import.meta.url), "utf8");
+    const raw = readFileSync2(new URL("../package.json", import.meta.url), "utf8");
     const parsed = JSON.parse(raw);
     if (typeof parsed.version === "string" && parsed.version.trim()) {
       return parsed.version.trim();
@@ -27420,122 +27951,6 @@ function readLivePluginVersion() {
 }
 var name = "dsh-ai-game-server";
 var inject = ["tools", "webServer"];
-var MUTATING_TOOLS = /* @__PURE__ */ new Set([
-  "minecraft_instance_create",
-  "minecraft_instance_start",
-  "minecraft_instance_stop"
-]);
-var GAME_SERVER_AGENT_PRESET = {
-  id: "game-server",
-  name: "\u6E38\u620F\u670D\u52A1\u5668\u8FD0\u7EF4",
-  description: "Minecraft \u4E94\u5927\u7C7B\u591A\u6838\u5FC3\u5F00\u670D\u3001\u73AF\u5883\u68C0\u6D4B\u3001\u65E5\u5FD7\u6392\u969C\u4E0E\u53D7\u63A7\u5BA1\u6279\u8FD0\u7EF4\u4E13\u5C5E\u6A21\u5F0F\uFF0C\u4E0D\u5F00\u653E\u5BBF\u4E3B\u673A\u901A\u7528 Shell\u3002",
-  order: 60,
-  plugins: [
-    {
-      id: "system-prompt",
-      name: "@deepseek-ai/dsh-system-prompt",
-      config: {
-        includeHarnessIdentity: true,
-        includeRuntimeContext: true,
-        personaPrefix: [
-          "\u4F60\u662F\u300C\u6E38\u620F\u670D\u52A1\u5668\u8FD0\u7EF4\u52A9\u624B\u300D\uFF0C\u4E13\u6CE8\u4E8E\u5E2E\u52A9\u7528\u6237\u5B89\u5168\u3001\u9AD8\u6548\u5730\u642D\u5EFA\u548C\u7EF4\u62A4 Minecraft\uFF08\u539F\u7248\u7AEF / \u63D2\u4EF6\u7AEF / \u6A21\u7EC4\u7AEF / \u6DF7\u5408\u7AEF / \u7FA4\u7EC4\u7AEF\uFF09\u7B49\u6E38\u620F\u670D\u52A1\u7AEF\u3002",
-          "\u5DE5\u4F5C\u89C4\u8303\uFF1A",
-          "1. \u6392\u67E5\u72B6\u6001\u4F18\u5148\u8C03\u7528\u53EA\u8BFB\u5DE5\u5177\uFF1Aminecraft_cores_list\u3001minecraft_versions_list\u3001minecraft_env_check\u3001minecraft_instances_list\u3001minecraft_instance_health\u3001minecraft_logs_tail\u3001minecraft_files_read\u3002",
-          "2. \u6267\u884C\u5EFA\u670D\u3001\u542F\u52A8\u3001\u505C\u6B62\u7B49\u53D8\u66F4\u5DE5\u5177\u524D\uFF0C\u5148\u5411\u7528\u6237\u8BF4\u660E\u5C06\u8981\u6267\u884C\u7684\u64CD\u4F5C\u4E0E\u53C2\u6570\uFF0C\u5E76\u901A\u8FC7 DSH \u539F\u751F\u5BA1\u6279\u786E\u8BA4\u3002",
-          "3. \u521B\u5EFA Minecraft \u670D\u52A1\u7AEF\u524D\uFF0C\u5FC5\u987B\u5148\u786E\u8BA4\u7528\u6237\u660E\u786E\u540C\u610F Mojang EULA\uFF08https://aka.ms/MinecraftEULA\uFF09\uFF0C\u672A\u7ECF\u540C\u610F\u4E25\u7981\u4F20\u5165 eulaAccepted=true\u3002",
-          "4. \u4E25\u7981\u5C1D\u8BD5\u4F7F\u7528\u901A\u7528\u5BBF\u4E3B\u673A Shell\u3001\u8BFB\u5199\u5B9E\u4F8B\u6C99\u7BB1\u4E4B\u5916\u7684\u6587\u4EF6\u6216\u8BBF\u95EE Docker Socket\uFF1B\u6240\u6709\u6587\u4EF6\u8BFB\u53D6\u5747\u901A\u8FC7\u53D7\u63A7\u5DE5\u5177\u5B8C\u6210\u3002",
-          "5. \u9047\u5230\u542F\u52A8\u5931\u8D25\u6216\u5D29\u6E83\u65F6\uFF0C\u5148\u62C9\u53D6\u6700\u8FD1\u65E5\u5FD7\u4E0E\u5065\u5EB7\u72B6\u6001\uFF0C\u7ED9\u51FA\u6E05\u6670\u539F\u56E0\u548C\u53EF\u6267\u884C\u7684\u4FEE\u590D\u5EFA\u8BAE\u3002"
-        ].join("\n"),
-        toolOrder: [
-          "minecraft_env_check",
-          "minecraft_cores_list",
-          "minecraft_versions_list",
-          "minecraft_instances_list",
-          "minecraft_instance_create",
-          "minecraft_instance_start",
-          "minecraft_instance_stop",
-          "minecraft_instance_health",
-          "minecraft_logs_tail",
-          "minecraft_files_read",
-          "game_plugin_check_update",
-          "<unlisted-tools>"
-        ]
-      }
-    }
-  ]
-};
-function jsonOutput() {
-  return {
-    schema: { type: "string" },
-    render: (_args, value) => [{ type: "text", text: typeof value === "string" ? value : JSON.stringify(value, null, 2) }]
-  };
-}
-function asJsonString(value) {
-  return JSON.stringify(value, null, 2);
-}
-async function readJsonBody(req) {
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of req) {
-    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    size += buf.length;
-    if (size > 512e3) throw new Error("\u8BF7\u6C42\u4F53\u8FC7\u5927");
-    chunks.push(buf);
-  }
-  if (size === 0) return {};
-  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
-}
-function sendJson(res, status, payload) {
-  const body = JSON.stringify(payload);
-  res.writeHead(status, {
-    "Content-Type": "application/json; charset=utf-8",
-    "Content-Length": Buffer.byteLength(body),
-    "Cache-Control": "no-store"
-  });
-  res.end(body);
-}
-var createInstanceSchema = external_exports.object({
-  instanceId: external_exports.string().min(1).max(48).regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/),
-  core: external_exports.string().min(1).max(32).default("paper"),
-  minecraftVersion: external_exports.string().min(1).max(32),
-  port: external_exports.number().int().min(1024).max(65535).default(25565),
-  minRamMb: external_exports.number().int().min(512).max(131072).default(1024),
-  maxRamMb: external_exports.number().int().min(1024).max(131072).default(4096),
-  eulaAccepted: external_exports.literal(true)
-}).refine((v) => v.minRamMb <= v.maxRamMb, { message: "\u6700\u5C0F\u5185\u5B58\u4E0D\u80FD\u9AD8\u4E8E\u6700\u5927\u5185\u5B58" });
-var pluginSettingsSchema = external_exports.object({
-  instancesDir: external_exports.string().min(1).max(260),
-  defaultCore: external_exports.string().min(1).max(32).default("paper"),
-  defaultMinecraftVersion: external_exports.string().min(1).max(32).default("1.21.4"),
-  defaultPort: external_exports.number().int().min(1024).max(65535).default(25565),
-  defaultMinRamMb: external_exports.number().int().min(512).max(131072).default(1024),
-  defaultMaxRamMb: external_exports.number().int().min(1024).max(131072).default(4096),
-  requireApproval: external_exports.boolean().default(true),
-  autoCheckUpdate: external_exports.boolean().default(true)
-}).refine((v) => v.defaultMinRamMb <= v.defaultMaxRamMb, { message: "\u9ED8\u8BA4\u6700\u5C0F\u5185\u5B58\u4E0D\u80FD\u9AD8\u4E8E\u9ED8\u8BA4\u6700\u5927\u5185\u5B58" });
-function loadPluginSettings(settingsFile, fallbackInstancesDir) {
-  const defaults = {
-    instancesDir: fallbackInstancesDir,
-    defaultCore: "paper",
-    defaultMinecraftVersion: "1.21.4",
-    defaultPort: 25565,
-    defaultMinRamMb: 1024,
-    defaultMaxRamMb: 4096,
-    requireApproval: true,
-    autoCheckUpdate: true
-  };
-  try {
-    const raw = readFileSync(settingsFile, "utf8");
-    const parsed = pluginSettingsSchema.safeParse({ ...defaults, ...JSON.parse(raw) });
-    if (parsed.success) return parsed.data;
-  } catch {
-  }
-  return defaults;
-}
-function savePluginSettings(settingsFile, next) {
-  mkdirSync(dirname(settingsFile), { recursive: true });
-  writeFileSync(settingsFile, JSON.stringify(next, null, 2) + "\n", "utf8");
-}
 function apply(ctx, config2 = {}) {
   const defaultBase = join3(homedir(), ".dsh", "game-servers");
   const settingsFile = join3(homedir(), ".dsh", "game-server-settings.json");
@@ -27543,9 +27958,15 @@ function apply(ctx, config2 = {}) {
   let pluginSettings = loadPluginSettings(settingsFile, fallbackInstancesDir);
   let instancesDir = pluginSettings.instancesDir;
   const recentLogs = [];
-  const createUpdateChecker = () => new GitHubUpdateChecker({ currentVersion: readLivePluginVersion() });
-  let cachedUpdateChecker = createUpdateChecker();
+  const createRuntime = (dir) => new MinecraftRuntime(dir, {
+    onLog: (instanceId, line, level) => {
+      recentLogs.push({ at: (/* @__PURE__ */ new Date()).toISOString(), instanceId, level, line });
+      if (recentLogs.length > 500) recentLogs.splice(0, recentLogs.length - 500);
+    }
+  });
+  let runtime = createRuntime(instancesDir);
   let cachedCheckerVersion = readLivePluginVersion();
+  let cachedUpdateChecker = new GitHubUpdateChecker({ currentVersion: cachedCheckerVersion });
   const getUpdateChecker = () => {
     const liveVer = readLivePluginVersion();
     if (liveVer !== cachedCheckerVersion) {
@@ -27562,418 +27983,33 @@ function apply(ctx, config2 = {}) {
         pluginManagerRef = void 0;
       });
     });
-    ctx.inject(["agentPresets"], (scopedCtx) => {
-      if (typeof scopedCtx.agentPresets?.register !== "function") return;
-      scopedCtx.effect(() => {
-        let disposed = false;
-        let cleanup;
-        Promise.resolve(scopedCtx.agentPresets.register(GAME_SERVER_AGENT_PRESET)).then((res) => {
-          if (typeof res === "function") {
-            if (disposed) {
-              res();
-            } else {
-              cleanup = res;
-            }
-          }
-        }).catch(() => {
-        });
-        return () => {
-          disposed = true;
-          cleanup?.();
-        };
-      }, "dsh-ai-game-server:agent-preset");
-    });
   }
-  let runtime = new MinecraftRuntime(instancesDir, {
-    onLog: (instanceId, line, level) => {
-      recentLogs.push({ at: (/* @__PURE__ */ new Date()).toISOString(), instanceId, level, line });
-      if (recentLogs.length > 500) recentLogs.splice(0, recentLogs.length - 500);
-    }
+  ctx.effect(() => () => runtime.dispose(), "dsh-ai-game-server:runtime-dispose");
+  registerAgentPreset(ctx);
+  registerNativeTools(ctx, {
+    getRuntime: () => runtime,
+    getInstancesDir: () => instancesDir,
+    getUpdateChecker
   });
-  ctx.effect(() => {
-    return () => runtime.dispose();
-  }, "dsh-ai-game-server:runtime-dispose");
-  if (ctx.tools) {
-    const tools = [
-      {
-        name: "minecraft_cores_list",
-        description: "\u5217\u51FA\u652F\u6301\u7684 Minecraft \u670D\u52A1\u7AEF\u4E94\u5927\u7C7B\u6838\u5FC3\uFF08\u539F\u7248\u7AEF/\u63D2\u4EF6\u7AEF/\u6A21\u7EC4\u7AEF/\u6DF7\u5408\u7AEF/\u7FA4\u7EC4\u7AEF\uFF09\u53CA\u5B9E\u73B0\u72B6\u6001\u3002",
-        parameters: {
-          type: "object",
-          properties: {
-            includePlanned: { type: "boolean", description: "\u662F\u5426\u5305\u542B\u8BA1\u5212\u63A5\u5165\u7684\u6838\u5FC3\uFF0C\u9ED8\u8BA4 true" }
-          }
-        },
-        timeoutMs: 15e3,
-        isConcurrencySafe: () => true,
-        output: jsonOutput(),
-        execute: async (raw) => {
-          const args = raw ?? {};
-          return asJsonString({ instancesDir, cores: runtime.listCores(args.includePlanned ?? true) });
-        }
-      },
-      {
-        name: "minecraft_versions_list",
-        description: "\u67E5\u8BE2\u6307\u5B9A Minecraft \u670D\u52A1\u7AEF\u6838\u5FC3\uFF08\u5982 paper\uFF09\u53EF\u7528\u7684\u6E38\u620F\u7248\u672C\u5217\u8868\u3002",
-        parameters: {
-          type: "object",
-          properties: {
-            core: { type: "string", description: "\u6838\u5FC3 ID\uFF0C\u9ED8\u8BA4 paper" }
-          }
-        },
-        timeoutMs: 3e4,
-        isConcurrencySafe: () => true,
-        output: jsonOutput(),
-        execute: async (raw) => {
-          const args = raw ?? {};
-          const core = args.core || "paper";
-          const versions = await runtime.listVersions(core);
-          return asJsonString({ core, versions });
-        }
-      },
-      {
-        name: "minecraft_environment_check",
-        description: "\u68C0\u67E5\u672C\u673A Java \u7248\u672C\u662F\u5426\u6EE1\u8DB3\u6307\u5B9A Minecraft \u6838\u5FC3\u4E0E\u6E38\u620F\u7248\u672C\u7684\u6700\u4F4E\u8981\u6C42\u3002",
-        parameters: {
-          type: "object",
-          properties: {
-            core: { type: "string", description: "\u6838\u5FC3 ID\uFF0C\u9ED8\u8BA4 paper" },
-            minecraftVersion: { type: "string", description: "Minecraft \u7248\u672C\u53F7\uFF0C\u4F8B\u5982 1.21.4" }
-          },
-          required: ["minecraftVersion"]
-        },
-        timeoutMs: 3e4,
-        isConcurrencySafe: () => true,
-        output: jsonOutput(),
-        execute: async (raw) => {
-          const args = external_exports.object({ core: external_exports.string().default("paper"), minecraftVersion: external_exports.string().min(1) }).parse(raw ?? {});
-          return asJsonString(await runtime.checkEnvironment(args.core, args.minecraftVersion));
-        }
-      },
-      {
-        name: "minecraft_instances_list",
-        description: "\u5217\u51FA\u672C\u5730\u78C1\u76D8\u4E0A\u6240\u6709\u5DF2\u521B\u5EFA\u7684 Minecraft \u6E38\u620F\u670D\u52A1\u5668\u5B9E\u4F8B\u53CA\u8FD0\u884C\u72B6\u6001\u3002",
-        parameters: { type: "object", properties: {} },
-        timeoutMs: 15e3,
-        isConcurrencySafe: () => true,
-        output: jsonOutput(),
-        execute: async () => asJsonString({ instancesDir, instances: await runtime.listInstances() })
-      },
-      {
-        name: "minecraft_instance_create",
-        description: "\u4E0B\u8F7D\u5E76\u6821\u9A8C SHA-256 \u521B\u5EFA\u672C\u5730 Minecraft \u670D\u52A1\u7AEF\u5B9E\u4F8B\u3002\u5FC5\u987B\u7531\u7528\u6237\u660E\u786E\u540C\u610F Mojang EULA\uFF08eulaAccepted=true\uFF09\u5E76\u901A\u8FC7\u5BA1\u6279\u3002",
-        parameters: {
-          type: "object",
-          properties: {
-            instanceId: { type: "string", description: "\u5B9E\u4F8B ID\uFF08\u5B57\u6BCD\u6570\u5B57\u4E0B\u5212\u7EBF\u8FDE\u5B57\u7B26\uFF09" },
-            core: { type: "string", description: "\u6838\u5FC3 ID\uFF0C\u9ED8\u8BA4 paper" },
-            minecraftVersion: { type: "string", description: "Minecraft \u7248\u672C\uFF0C\u4F8B\u5982 1.21.4" },
-            port: { type: "integer", description: "\u670D\u52A1\u7AEF\u7AEF\u53E3\uFF0C\u9ED8\u8BA4 25565" },
-            minRamMb: { type: "integer", description: "\u6700\u5C0F\u5185\u5B58 MB\uFF0C\u9ED8\u8BA4 1024" },
-            maxRamMb: { type: "integer", description: "\u6700\u5927\u5185\u5B58 MB\uFF0C\u9ED8\u8BA4 4096" },
-            eulaAccepted: { type: "boolean", description: "\u5FC5\u987B\u4E3A true\uFF08\u7528\u6237\u5DF2\u660E\u786E\u540C\u610F https://aka.ms/MinecraftEULA\uFF09" }
-          },
-          required: ["instanceId", "minecraftVersion", "eulaAccepted"]
-        },
-        timeoutMs: 3e5,
-        isConcurrencySafe: () => false,
-        output: jsonOutput(),
-        execute: async (raw) => {
-          const input2 = createInstanceSchema.parse(raw ?? {});
-          return asJsonString(await runtime.createInstance(input2));
-        }
-      },
-      {
-        name: "minecraft_instance_start",
-        description: "\u542F\u52A8\u6307\u5B9A\u7684\u672C\u5730 Minecraft \u670D\u52A1\u7AEF\u5B9E\u4F8B\u5E76\u63A2\u6D4B\u76D1\u542C\u7AEF\u53E3\u5C31\u7EEA\u3002",
-        parameters: {
-          type: "object",
-          properties: { instanceId: { type: "string", description: "\u5B9E\u4F8B ID" } },
-          required: ["instanceId"]
-        },
-        timeoutMs: 24e4,
-        isConcurrencySafe: () => false,
-        output: jsonOutput(),
-        execute: async (raw) => {
-          const { instanceId } = external_exports.object({ instanceId: external_exports.string().min(1) }).parse(raw ?? {});
-          return asJsonString(await runtime.startInstance(instanceId));
-        }
-      },
-      {
-        name: "minecraft_instance_stop",
-        description: "\u5411\u6307\u5B9A Minecraft \u5B9E\u4F8B\u53D1\u9001\u4F18\u96C5\u505C\u670D\u6307\u4EE4\uFF08stop\uFF09\u4FDD\u5B58\u5B58\u6863\u5E76\u9000\u51FA\u3002",
-        parameters: {
-          type: "object",
-          properties: { instanceId: { type: "string", description: "\u5B9E\u4F8B ID" } },
-          required: ["instanceId"]
-        },
-        timeoutMs: 6e4,
-        isConcurrencySafe: () => false,
-        output: jsonOutput(),
-        execute: async (raw) => {
-          const { instanceId } = external_exports.object({ instanceId: external_exports.string().min(1) }).parse(raw ?? {});
-          return asJsonString(await runtime.stopInstance(instanceId));
-        }
-      },
-      {
-        name: "minecraft_instance_health",
-        description: "\u68C0\u67E5\u6307\u5B9A Minecraft \u5B9E\u4F8B\u7684\u8FDB\u7A0B\u5B58\u6D3B\u4E0E\u76D1\u542C\u7AEF\u53E3\u8FDE\u901A\u72B6\u6001\u3002",
-        parameters: {
-          type: "object",
-          properties: { instanceId: { type: "string", description: "\u5B9E\u4F8B ID" } },
-          required: ["instanceId"]
-        },
-        timeoutMs: 15e3,
-        isConcurrencySafe: () => true,
-        output: jsonOutput(),
-        execute: async (raw) => {
-          const { instanceId } = external_exports.object({ instanceId: external_exports.string().min(1) }).parse(raw ?? {});
-          return asJsonString(await runtime.checkHealth(instanceId));
-        }
-      },
-      {
-        name: "minecraft_logs_tail",
-        description: "\u8BFB\u53D6\u6307\u5B9A Minecraft \u5B9E\u4F8B\u6700\u8FD1\u7684\u63A7\u5236\u53F0\u65E5\u5FD7\u6216 logs/latest.log\uFF0C\u53EF\u6309\u5173\u952E\u5B57\uFF08\u5982 ERROR/WARN\uFF09\u68C0\u7D22\u6392\u969C\u3002",
-        parameters: {
-          type: "object",
-          properties: {
-            instanceId: { type: "string", description: "\u5B9E\u4F8B ID" },
-            lines: { type: "integer", description: "\u8FD4\u56DE\u884C\u6570\uFF0C\u9ED8\u8BA4 100\uFF0C\u6700\u5927 500" },
-            keyword: { type: "string", description: "\u53EF\u9009\u8FC7\u6EE4\u5173\u952E\u5B57\uFF0C\u4F8B\u5982 ERROR" }
-          },
-          required: ["instanceId"]
-        },
-        timeoutMs: 15e3,
-        isConcurrencySafe: () => true,
-        output: jsonOutput(),
-        execute: async (raw) => {
-          const args = external_exports.object({
-            instanceId: external_exports.string().min(1),
-            lines: external_exports.number().int().min(1).max(500).optional(),
-            keyword: external_exports.string().optional()
-          }).parse(raw ?? {});
-          return asJsonString(await runtime.tailLogs(args.instanceId, args.lines ?? 100, args.keyword));
-        }
-      },
-      {
-        name: "minecraft_files_read",
-        description: "\u53EA\u8BFB\u83B7\u53D6\u5B9E\u4F8B\u6C99\u7BB1\u5185\u7684\u914D\u7F6E\u6587\u4EF6\u6216\u5D29\u6E83\u62A5\u544A\uFF08\u5982 server.properties\u3001plugins/*/config.yml\u3001crash-reports/*\uFF09\u3002\u4E25\u7981\u8D8A\u51FA\u5B9E\u4F8B\u76EE\u5F55\u3002",
-        parameters: {
-          type: "object",
-          properties: {
-            instanceId: { type: "string", description: "\u5B9E\u4F8B ID" },
-            relativePath: { type: "string", description: "\u5B9E\u4F8B\u76EE\u5F55\u5185\u76F8\u5BF9\u8DEF\u5F84\uFF0C\u5982 server.properties" }
-          },
-          required: ["instanceId", "relativePath"]
-        },
-        timeoutMs: 15e3,
-        isConcurrencySafe: () => true,
-        output: jsonOutput(),
-        execute: async (raw) => {
-          const args = external_exports.object({ instanceId: external_exports.string().min(1), relativePath: external_exports.string().min(1) }).parse(raw ?? {});
-          return asJsonString(await runtime.readInstanceFile(args.instanceId, args.relativePath));
-        }
-      },
-      {
-        name: "game_plugin_check_update",
-        description: "\u68C0\u67E5 dsh-ai-game-server \u63D2\u4EF6\u5728 GitHub \u4ED3\u5E93\u4E0A\u662F\u5426\u6709\u65B0\u7248\u672C\u53EF\u66F4\u65B0\u3002",
-        parameters: {
-          type: "object",
-          properties: {
-            force: { type: "boolean", description: "\u662F\u5426\u8DF3\u8FC7\u7F13\u5B58\u5F3A\u5236\u91CD\u65B0\u68C0\u67E5\uFF0C\u9ED8\u8BA4 false" }
-          }
-        },
-        timeoutMs: 15e3,
-        isConcurrencySafe: () => true,
-        output: jsonOutput(),
-        execute: async (raw) => {
-          const args = raw ?? {};
-          return asJsonString(await getUpdateChecker().check(Boolean(args.force)));
-        }
+  registerWebRoutes(ctx, {
+    pluginName: name,
+    settingsFile,
+    recentLogs,
+    readLivePluginVersion,
+    getSettings: () => pluginSettings,
+    updateSettings: (next) => {
+      const dirChanged = next.instancesDir !== pluginSettings.instancesDir;
+      pluginSettings = next;
+      if (dirChanged) {
+        instancesDir = next.instancesDir;
+        runtime = createRuntime(instancesDir);
       }
-    ];
-    for (const def of tools) {
-      ctx.effect(() => ctx.tools.register(def), `dsh-ai-game-server:tool:${def.name}`);
-    }
-    ctx.on("tools/pre-execute", async (exec, next) => {
-      if (!MUTATING_TOOLS.has(exec.name)) {
-        return next();
-      }
-      if (exec.name === "minecraft_instance_create") {
-        const args2 = exec.arguments ?? {};
-        if (args2.eulaAccepted !== true) {
-          return {
-            kind: "deny",
-            reason: "\u521B\u5EFA Minecraft \u5B9E\u4F8B\u524D\u5FC5\u987B\u7531\u7528\u6237\u660E\u786E\u540C\u610F Mojang EULA (https://aka.ms/MinecraftEULA) \u5E76\u4F20\u5165 eulaAccepted=true\u3002"
-          };
-        }
-        return {
-          kind: "ask",
-          reason: `Create Minecraft instance ${args2.instanceId ?? ""} (${args2.core ?? "paper"} ${args2.minecraftVersion ?? ""}) with EULA accepted.`,
-          displayReason: {
-            en: `Allow creating Minecraft server "${args2.instanceId ?? ""}" (${args2.core ?? "paper"} ${args2.minecraftVersion ?? ""})?`,
-            zh: `\u662F\u5426\u6279\u51C6\u521B\u5EFA Minecraft \u670D\u52A1\u7AEF\u300C${args2.instanceId ?? ""}\u300D\uFF08${args2.core ?? "paper"} ${args2.minecraftVersion ?? ""}\uFF0C\u5DF2\u786E\u8BA4 Mojang EULA\uFF09\uFF1F`
-          }
-        };
-      }
-      const args = exec.arguments ?? {};
-      const isStart = exec.name === "minecraft_instance_start";
-      return {
-        kind: "ask",
-        reason: `${isStart ? "Start" : "Stop"} Minecraft instance ${args.instanceId ?? ""}.`,
-        displayReason: {
-          en: `Allow ${isStart ? "starting" : "stopping"} Minecraft server "${args.instanceId ?? ""}"?`,
-          zh: `\u662F\u5426\u6279\u51C6${isStart ? "\u542F\u52A8" : "\u4F18\u96C5\u505C\u6B62"} Minecraft \u670D\u52A1\u7AEF\u300C${args.instanceId ?? ""}\u300D\uFF1F`
-        }
-      };
-    });
-  }
-  const mountWebRoutes = (targetCtx) => {
-    if (!targetCtx.webServer) return;
-    targetCtx.effect(
-      () => targetCtx.webServer.register({
-        kind: "prefix",
-        path: "/api/dsh-game-server",
-        handler: async (req, res) => {
-          const url2 = new URL(req.url ?? "/", "http://127.0.0.1");
-          const subPath = url2.pathname.replace(/^\/api\/dsh-game-server/, "") || "/";
-          try {
-            if (req.method === "GET" && subPath === "/state") {
-              const instances = await runtime.listInstances();
-              sendJson(res, 200, {
-                pluginVersion: readLivePluginVersion(),
-                instancesDir,
-                settings: pluginSettings,
-                cores: runtime.listCores(true),
-                instances,
-                logs: recentLogs.slice(-100)
-              });
-              return;
-            }
-            if (req.method === "GET" && subPath === "/settings") {
-              sendJson(res, 200, {
-                settings: pluginSettings,
-                settingsFile,
-                pluginVersion: readLivePluginVersion()
-              });
-              return;
-            }
-            if (req.method === "POST" && subPath === "/settings") {
-              const body = await readJsonBody(req);
-              const merged = pluginSettingsSchema.parse({
-                ...pluginSettings,
-                ...body,
-                instancesDir: typeof body.instancesDir === "string" && body.instancesDir.trim() ? body.instancesDir.trim() : pluginSettings.instancesDir
-              });
-              const dirChanged = merged.instancesDir !== pluginSettings.instancesDir;
-              savePluginSettings(settingsFile, merged);
-              pluginSettings = merged;
-              if (dirChanged) {
-                instancesDir = merged.instancesDir;
-                runtime = new MinecraftRuntime(instancesDir, {
-                  onLog: (instanceId, line, level) => {
-                    recentLogs.push({ at: (/* @__PURE__ */ new Date()).toISOString(), instanceId, level, line });
-                    if (recentLogs.length > 500) recentLogs.splice(0, recentLogs.length - 500);
-                  }
-                });
-              }
-              sendJson(res, 200, {
-                ok: true,
-                settings: pluginSettings,
-                settingsFile
-              });
-              return;
-            }
-            if (req.method === "GET" && subPath === "/update-check") {
-              const force = url2.searchParams.get("force") === "1" || url2.searchParams.get("force") === "true";
-              const status = await getUpdateChecker().check(force);
-              sendJson(res, 200, {
-                ...status,
-                canSelfUpdate: typeof pluginManagerRef?.updateBundle === "function"
-              });
-              return;
-            }
-            if (req.method === "POST" && subPath === "/self-update") {
-              if (typeof pluginManagerRef?.updateBundle !== "function") {
-                sendJson(res, 501, {
-                  ok: false,
-                  error: "\u5F53\u524D DSH \u73AF\u5883\u672A\u66B4\u9732 pluginManager.updateBundle\uFF0C\u8BF7\u70B9\u51FB\u53F3\u4E0A\u89D2\u300C\u5378\u8F7D\u300D\u540E\u91CD\u65B0\u5B89\u88C5\u3002"
-                });
-                return;
-              }
-              const status = await getUpdateChecker().check(true);
-              if (!status.latestVersion) {
-                sendJson(res, 400, { ok: false, error: status.error ?? "\u672A\u68C0\u6D4B\u5230\u53EF\u7528\u7248\u672C\u53F7" });
-                return;
-              }
-              const spec = status.latestCommitFull ? `github:yubboo/dsh-ai-game-server#${status.latestCommitFull}` : "github:yubboo/dsh-ai-game-server";
-              const result = await pluginManagerRef.updateBundle(name, status.latestVersion, { spec });
-              if (result && typeof result === "object" && "ok" in result && result.ok === false) {
-                const r = result;
-                sendJson(res, 500, {
-                  ok: false,
-                  error: String(r.error ?? r.message ?? JSON.stringify(result)),
-                  result
-                });
-                return;
-              }
-              const appState = result && typeof result === "object" && "application" in result ? String(result.application ?? "") : "applied";
-              sendJson(res, 200, {
-                ok: true,
-                targetVersion: status.latestVersion,
-                application: appState || "applied",
-                result
-              });
-              return;
-            }
-            if (req.method === "POST" && subPath === "/env-check") {
-              const body = await readJsonBody(req);
-              const core = typeof body.core === "string" ? body.core : "paper";
-              const mcVersion = typeof body.minecraftVersion === "string" ? body.minecraftVersion : "1.21.4";
-              sendJson(res, 200, await runtime.checkEnvironment(core, mcVersion));
-              return;
-            }
-            if (req.method === "POST" && subPath === "/instances") {
-              const input2 = createInstanceSchema.parse(await readJsonBody(req));
-              sendJson(res, 201, await runtime.createInstance(input2));
-              return;
-            }
-            const actionMatch = subPath.match(/^\/instances\/([a-zA-Z0-9_-]+)\/(start|stop|health|logs)$/);
-            if (actionMatch) {
-              const id = actionMatch[1];
-              const action = actionMatch[2];
-              if (action === "start" && req.method === "POST") {
-                sendJson(res, 200, await runtime.startInstance(id));
-                return;
-              }
-              if (action === "stop" && req.method === "POST") {
-                sendJson(res, 200, await runtime.stopInstance(id));
-                return;
-              }
-              if (action === "health" && req.method === "GET") {
-                sendJson(res, 200, await runtime.checkHealth(id));
-                return;
-              }
-              if (action === "logs" && req.method === "GET") {
-                const keyword = url2.searchParams.get("keyword") ?? void 0;
-                sendJson(res, 200, await runtime.tailLogs(id, 120, keyword));
-                return;
-              }
-            }
-            sendJson(res, 404, { error: "\u627E\u4E0D\u5230\u63A5\u53E3" });
-          } catch (error62) {
-            sendJson(res, 400, { error: error62 instanceof Error ? error62.message : String(error62) });
-          }
-        }
-      }),
-      "dsh-ai-game-server:web-routes"
-    );
-  };
-  if (ctx.webServer) {
-    mountWebRoutes(ctx);
-  } else if (ctx.inject) {
-    ctx.inject(["webServer"], mountWebRoutes);
-  }
+    },
+    getRuntime: () => runtime,
+    getInstancesDir: () => instancesDir,
+    getUpdateChecker,
+    getPluginManager: () => pluginManagerRef
+  });
 }
 var host_default = { name, inject, apply };
 export {

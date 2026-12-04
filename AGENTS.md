@@ -12,5 +12,21 @@
 ## 版本发布、更新日志与提交规范
 
 - **成组发版，禁止碎步刷版本号**：开发新功能或修复问题时，不要每改完单个小点就递增版本号推送；应先在本地累积一组完整的「新增 / 修复 / 优化」，确认整体可用后再统一升版发布。
+- **版本号进位规则（百进位）与自动核对**：发版前必须先通过 `git log`、`git status` 与 `package.json` 核对当前实际版本，严格基于用户当前版本递增；采用每 100 个小版本进位一次大版本的规则（如 `0.0.1` → … → `0.0.100` → `0.1.0` → … → `0.1.100` → `0.2.0` → … → `1.0.0`）。
 - **持续维护 `CHANGELOG.md`**：每次完成功能新增、缺陷修复或体验优化后，先按 `新增 / 修复 / 优化` 分类写入根目录 `CHANGELOG.md` 的 `## [Unreleased]` 区块；正式发版时再将 `Unreleased` 归档为对应版本号与日期。
 - **规范的 Git 提交说明（Conventional Commits）**：每次提交与推送必须清晰写明改动类型、模块范围与具体内容（如 `feat(dsh-adapter): 新增左侧导航工作台与设置中心配置页`、`fix(minecraft): 修复 Paper SHA-256 校验逻辑`、`chore(launcher): 优化启动器冷启动速度`、`release(dsh): v0.1.0`），禁止只写纯版本号或无意义占位说明。
+
+## 代码组织、目录分层与命名规范（对齐官方 DSH）
+
+- **包目录结构**：每个插件/业务包遵循 `src/` + `tests/`（及按需 `locale/`）分离布局；宿主与前端严格隔离：`src/index.ts` 及宿主模块放顶层，浏览器端代码统一收口在 `src/client/` 下。
+- **按领域子目录模块化拆分（禁止单文件巨石）**：
+  - `src/client/` 下按职责建立语义化子目录（如 `workbench/`、`settings/`、`sidebar/`、`updates/`、`contract/`、`model/`），顶层仅保留 `index.ts`、`apply.ts`、`stores.ts`、`locale.ts` 等装配与公共模块。
+  - 宿主侧同样按职责拆分为路由、工具、预设、设置、更新检查等独立模块，避免单文件堆叠上千行代码。
+- **文件与组件命名规范**：
+  - **React 组件文件**：使用 `PascalCase.tsx`（如 `AssistantMarkdown.tsx`、`GameServerWorkbench.tsx`）。
+  - **组件样式文件**：与组件同名并列，使用 `PascalCase.module.css`（如 `AssistantMarkdown.module.css`），配合 `src/css-modules.d.ts` 类型声明，避免手写全局 `<style>` 字符串拼接。
+  - **普通逻辑模块与目录名**：统一使用 `kebab-case`（如 `update-checker.ts`、`chat-settings.ts`、`conversation-nodes/`）。
+- **三种符号（`-` / `_` / `.`）使用约定**：
+  - **连字符 `-`**：用于所有**目录名**、**普通 `.ts` 模块名**、**包名**、**CSS 类名/自定义属性**与 **URL 路径**（如 `update-checker.ts`、`ui-chat`、`--dsw-alias-bg-layer-1`）。
+  - **点号 `.`**：用于**文件角色/环境/类型后缀限定**（如 `.module.css`、`.d.ts`、`.test.ts`、`.config.ts`、`tsconfig.client.json`、`tsconfig.host.json`、`README.zh.md`）以及 **DSH Slot 命名空间**（如 `sidebar.panellist`、`settings.section`）。
+  - **下划线 `_`**：**禁止用于文件名与目录名**；仅用于代码层的未使用参数（`_args`）、内部/编译期常量（`__DSH_PLUGIN_VERSION__`）及 AI 工具名/协议字段（`minecraft_instance_create`）。

@@ -1,0 +1,28 @@
+.workbench {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 24px 28px 36px;
+  height: 100%;
+  overflow-y: auto;
+  box-sizing: border-box;
+  color: var(--dsw-alias-label-primary, #e6edf5);
+  font-size: 13px;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.title {
+  font-weight: 600;
+  font-size: 18px;
+  margin: 0;
+}
+
+.subtitle {
+  color: var(--dsw-alias-label-secondary, #8fa0b5);
+  font-size: 12px;
+}

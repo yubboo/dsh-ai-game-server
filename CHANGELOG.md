@@ -11,7 +11,10 @@
 - （暂无）
 
 ### 优化
-- （暂无）
+- **对齐官方 DSH 目录与命名规范重构 `dsh-adapter`**：
+  - 将原先单文件 `src/host.ts` 拆分为 `src/host/{types,settings-store,agent-preset,tools,web-routes}.ts` 模块。
+  - 将原先单文件 `src/client.tsx` 拆分为 `src/client/{contract,icons,updates,sidebar,workbench,settings}/` 领域目录，统一采用 `PascalCase.tsx` + 同名 `PascalCase.module.css`（配合 `src/css-modules.d.ts` 与 `scripts/build-dsh-plugin.ts` 的 CSS Modules 内联插件）。
+  - 在 `AGENTS.md` 中补充百进位版本号规则及官方 DSH 代码组织、目录分层与 `-` / `_` / `.` 命名规范。
 
 ---
 
