@@ -104,7 +104,8 @@ describe("dsh native plugin & bundle", () => {
     const registeredRoutes: Array<{ kind: string; path: string }> = [];
     let preExecuteListener: ((exec: unknown, next: () => Promise<unknown>) => Promise<unknown>) | undefined;
 
-    const mockCtx = {
+    const allowedRootProps = new Set(["effect", "on", "inject", ...mod.inject]);
+    const rawMockCtx = {
       tools: {
         register(def: { name: string; execute: (args: unknown) => Promise<unknown> }) {
           registeredTools.push(def);
@@ -117,6 +118,9 @@ describe("dsh native plugin & bundle", () => {
           return () => {};
         },
       },
+      inject(_deps: string[], _cb: (scopedCtx: unknown) => void) {
+        // Optional sub-inject (e.g. pluginManager) does not run synchronously if service is absent
+      },
       effect(cb: () => unknown) {
         cb();
       },
@@ -125,6 +129,14 @@ describe("dsh native plugin & bundle", () => {
         return () => {};
       },
     };
+    const mockCtx = new Proxy(rawMockCtx, {
+      get(target, prop, receiver) {
+        if (typeof prop === "string" && !allowedRootProps.has(prop)) {
+          throw new Error(`cannot get property "${prop}" without inject`);
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+    });
 
     mod.apply(mockCtx);
 

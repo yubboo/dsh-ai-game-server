@@ -152,8 +152,8 @@ export function apply(ctx: DshContext, config: DshGameServerConfig = {}): void {
     }
     return cachedUpdateChecker;
   };
-  let pluginManagerRef: DshPluginManager | undefined = ctx.pluginManager;
-  if (!pluginManagerRef && ctx.inject) {
+  let pluginManagerRef: DshPluginManager | undefined;
+  if (ctx.inject) {
     ctx.inject(["pluginManager"], (scopedCtx) => {
       pluginManagerRef = scopedCtx.pluginManager;
       scopedCtx.effect(() => () => {
