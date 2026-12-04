@@ -41,6 +41,33 @@ function isOwnBundleSubject(subject) {
   if (s.kind === "row" && s.pkg?.name && OWN_PACKAGE_NAMES.has(s.pkg.name)) return true;
   return false;
 }
+function getSubjectVersion(subject) {
+  if (!subject || typeof subject !== "object") return void 0;
+  const s = subject;
+  const v = s.pkg?.version?.trim().replace(/^v/i, "");
+  return v || void 0;
+}
+function compareSemverClient(a, b) {
+  const parse = (v) => v.trim().replace(/^v/i, "").split("-", 1)[0].split(".").map((n) => Number.parseInt(n, 10) || 0);
+  const pa = parse(a);
+  const pb = parse(b);
+  for (let i = 0; i < 3; i += 1) {
+    const da = pa[i] ?? 0;
+    const db = pb[i] ?? 0;
+    if (da !== db) return da > db ? 1 : -1;
+  }
+  return 0;
+}
+function resolveEffectiveStatus(status, subject) {
+  if (!status) return null;
+  const subjectVer = getSubjectVersion(subject);
+  if (!subjectVer || !status.latestVersion) return status;
+  return {
+    ...status,
+    currentVersion: subjectVer,
+    updateAvailable: compareSemverClient(status.latestVersion, subjectVer) > 0
+  };
+}
 function usePluginUpdateStatus() {
   const [status, setStatus] = (0, import_react.useState)(null);
   const [checking, setChecking] = (0, import_react.useState)(false);
@@ -430,7 +457,8 @@ function GameServerPanel() {
 }
 function PluginDetailUpdateBadge({ subject }) {
   ensurePanelCss();
-  const { status } = usePluginUpdateStatus();
+  const { status: rawStatus } = usePluginUpdateStatus();
+  const status = resolveEffectiveStatus(rawStatus, subject);
   if (!isOwnBundleSubject(subject) || !status?.updateAvailable || !status.latestVersion) {
     return null;
   }
@@ -441,7 +469,8 @@ function PluginDetailUpdateBadge({ subject }) {
 }
 function PluginDetailUpdateAction({ subject }) {
   ensurePanelCss();
-  const { status, updating, triggerUpdate } = usePluginUpdateStatus();
+  const { status: rawStatus, updating, triggerUpdate } = usePluginUpdateStatus();
+  const status = resolveEffectiveStatus(rawStatus, subject);
   if (!isOwnBundleSubject(subject) || !status?.updateAvailable || !status.latestVersion || !status.canSelfUpdate) {
     return null;
   }
@@ -459,7 +488,8 @@ function PluginDetailUpdateAction({ subject }) {
 }
 function PluginDetailVersionSection({ subject }) {
   ensurePanelCss();
-  const { status, checking, updating, updateMsg, check, triggerUpdate } = usePluginUpdateStatus();
+  const { status: rawStatus, checking, updating, updateMsg, check, triggerUpdate } = usePluginUpdateStatus();
+  const status = resolveEffectiveStatus(rawStatus, subject);
   const [copied, setCopied] = (0, import_react.useState)(false);
   if (!isOwnBundleSubject(subject)) return null;
   const hhmm = status?.checkedAt ? status.checkedAt.slice(11, 16) : "--:--";

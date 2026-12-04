@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -6,7 +7,20 @@ import { MinecraftRuntime } from "@dsh-ai-game-server/minecraft";
 import { GitHubUpdateChecker } from "./update-checker.js";
 
 declare const __DSH_PLUGIN_VERSION__: string | undefined;
-const PLUGIN_VERSION = typeof __DSH_PLUGIN_VERSION__ === "string" ? __DSH_PLUGIN_VERSION__ : "0.1.0";
+const BUILD_PLUGIN_VERSION = typeof __DSH_PLUGIN_VERSION__ === "string" ? __DSH_PLUGIN_VERSION__ : "0.1.0";
+
+function readLivePluginVersion(): string {
+  try {
+    const raw = readFileSync(new URL("../package.json", import.meta.url), "utf8");
+    const parsed = JSON.parse(raw) as { version?: string };
+    if (typeof parsed.version === "string" && parsed.version.trim()) {
+      return parsed.version.trim();
+    }
+  } catch {
+    // Fallback to build-time injected version.
+  }
+  return BUILD_PLUGIN_VERSION;
+}
 
 /**
  * 极薄的 DSH 原生宿主插件接口声明（不强依赖 DSH 运行时包，兼容官方 DSH 升级）。
@@ -127,7 +141,17 @@ export function apply(ctx: DshContext, config: DshGameServerConfig = {}): void {
   const instancesDir = config.instancesDir?.trim() || process.env.DSH_GAME_INSTANCES_DIR || defaultBase;
 
   const recentLogs: Array<{ at: string; instanceId: string; level: string; line: string }> = [];
-  const updateChecker = new GitHubUpdateChecker({ currentVersion: PLUGIN_VERSION });
+  const createUpdateChecker = () => new GitHubUpdateChecker({ currentVersion: readLivePluginVersion() });
+  let cachedUpdateChecker = createUpdateChecker();
+  let cachedCheckerVersion = readLivePluginVersion();
+  const getUpdateChecker = () => {
+    const liveVer = readLivePluginVersion();
+    if (liveVer !== cachedCheckerVersion) {
+      cachedCheckerVersion = liveVer;
+      cachedUpdateChecker = new GitHubUpdateChecker({ currentVersion: liveVer });
+    }
+    return cachedUpdateChecker;
+  };
   let pluginManagerRef: DshPluginManager | undefined = ctx.pluginManager;
   if (!pluginManagerRef && ctx.inject) {
     ctx.inject(["pluginManager"], (scopedCtx) => {
@@ -347,7 +371,7 @@ export function apply(ctx: DshContext, config: DshGameServerConfig = {}): void {
         output: jsonOutput(),
         execute: async (raw) => {
           const args = (raw ?? {}) as { force?: boolean };
-          return asJsonString(await updateChecker.check(Boolean(args.force)));
+          return asJsonString(await getUpdateChecker().check(Boolean(args.force)));
         },
       },
     ];
@@ -406,7 +430,7 @@ export function apply(ctx: DshContext, config: DshGameServerConfig = {}): void {
               if (req.method === "GET" && subPath === "/state") {
                 const instances = await runtime.listInstances();
                 sendJson(res, 200, {
-                  pluginVersion: PLUGIN_VERSION,
+                  pluginVersion: readLivePluginVersion(),
                   instancesDir,
                   cores: runtime.listCores(true),
                   instances,
@@ -416,7 +440,7 @@ export function apply(ctx: DshContext, config: DshGameServerConfig = {}): void {
               }
               if (req.method === "GET" && subPath === "/update-check") {
                 const force = url.searchParams.get("force") === "1" || url.searchParams.get("force") === "true";
-                const status = await updateChecker.check(force);
+                const status = await getUpdateChecker().check(force);
                 sendJson(res, 200, {
                   ...status,
                   canSelfUpdate: typeof pluginManagerRef?.updateBundle === "function",
@@ -431,7 +455,7 @@ export function apply(ctx: DshContext, config: DshGameServerConfig = {}): void {
                   });
                   return;
                 }
-                const status = await updateChecker.check(true);
+                const status = await getUpdateChecker().check(true);
                 if (!status.latestVersion) {
                   sendJson(res, 400, { ok: false, error: status.error ?? "未检测到可用版本号" });
                   return;

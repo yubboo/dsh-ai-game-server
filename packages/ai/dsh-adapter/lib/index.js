@@ -5229,6 +5229,7 @@ var require_websocket_server = __commonJS({
 });
 
 // packages/ai/dsh-adapter/src/host.ts
+import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join as join3 } from "node:path";
 
@@ -27404,7 +27405,18 @@ var GitHubUpdateChecker = class {
 };
 
 // packages/ai/dsh-adapter/src/host.ts
-var PLUGIN_VERSION = true ? "0.0.4" : "0.1.0";
+var BUILD_PLUGIN_VERSION = true ? "0.0.5" : "0.1.0";
+function readLivePluginVersion() {
+  try {
+    const raw = readFileSync(new URL("../package.json", import.meta.url), "utf8");
+    const parsed = JSON.parse(raw);
+    if (typeof parsed.version === "string" && parsed.version.trim()) {
+      return parsed.version.trim();
+    }
+  } catch {
+  }
+  return BUILD_PLUGIN_VERSION;
+}
 var name = "dsh-ai-game-server";
 var inject = ["tools", "webServer"];
 var MUTATING_TOOLS = /* @__PURE__ */ new Set([
@@ -27455,7 +27467,17 @@ function apply(ctx, config2 = {}) {
   const defaultBase = join3(homedir(), ".dsh", "game-servers");
   const instancesDir = config2.instancesDir?.trim() || process.env.DSH_GAME_INSTANCES_DIR || defaultBase;
   const recentLogs = [];
-  const updateChecker = new GitHubUpdateChecker({ currentVersion: PLUGIN_VERSION });
+  const createUpdateChecker = () => new GitHubUpdateChecker({ currentVersion: readLivePluginVersion() });
+  let cachedUpdateChecker = createUpdateChecker();
+  let cachedCheckerVersion = readLivePluginVersion();
+  const getUpdateChecker = () => {
+    const liveVer = readLivePluginVersion();
+    if (liveVer !== cachedCheckerVersion) {
+      cachedCheckerVersion = liveVer;
+      cachedUpdateChecker = new GitHubUpdateChecker({ currentVersion: liveVer });
+    }
+    return cachedUpdateChecker;
+  };
   let pluginManagerRef = ctx.pluginManager;
   if (!pluginManagerRef && ctx.inject) {
     ctx.inject(["pluginManager"], (scopedCtx) => {
@@ -27669,7 +27691,7 @@ function apply(ctx, config2 = {}) {
         output: jsonOutput(),
         execute: async (raw) => {
           const args = raw ?? {};
-          return asJsonString(await updateChecker.check(Boolean(args.force)));
+          return asJsonString(await getUpdateChecker().check(Boolean(args.force)));
         }
       }
     ];
@@ -27722,7 +27744,7 @@ function apply(ctx, config2 = {}) {
             if (req.method === "GET" && subPath === "/state") {
               const instances = await runtime.listInstances();
               sendJson(res, 200, {
-                pluginVersion: PLUGIN_VERSION,
+                pluginVersion: readLivePluginVersion(),
                 instancesDir,
                 cores: runtime.listCores(true),
                 instances,
@@ -27732,7 +27754,7 @@ function apply(ctx, config2 = {}) {
             }
             if (req.method === "GET" && subPath === "/update-check") {
               const force = url2.searchParams.get("force") === "1" || url2.searchParams.get("force") === "true";
-              const status = await updateChecker.check(force);
+              const status = await getUpdateChecker().check(force);
               sendJson(res, 200, {
                 ...status,
                 canSelfUpdate: typeof pluginManagerRef?.updateBundle === "function"
@@ -27747,7 +27769,7 @@ function apply(ctx, config2 = {}) {
                 });
                 return;
               }
-              const status = await updateChecker.check(true);
+              const status = await getUpdateChecker().check(true);
               if (!status.latestVersion) {
                 sendJson(res, 400, { ok: false, error: status.error ?? "\u672A\u68C0\u6D4B\u5230\u53EF\u7528\u7248\u672C\u53F7" });
                 return;

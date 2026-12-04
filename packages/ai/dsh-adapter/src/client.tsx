@@ -60,6 +60,42 @@ function isOwnBundleSubject(subject: unknown): boolean {
   return false;
 }
 
+function getSubjectVersion(subject: unknown): string | undefined {
+  if (!subject || typeof subject !== "object") return undefined;
+  const s = subject as { pkg?: { version?: string } };
+  const v = s.pkg?.version?.trim().replace(/^v/i, "");
+  return v || undefined;
+}
+
+function compareSemverClient(a: string, b: string): number {
+  const parse = (v: string) =>
+    v
+      .trim()
+      .replace(/^v/i, "")
+      .split("-", 1)[0]!
+      .split(".")
+      .map((n) => Number.parseInt(n, 10) || 0);
+  const pa = parse(a);
+  const pb = parse(b);
+  for (let i = 0; i < 3; i += 1) {
+    const da = pa[i] ?? 0;
+    const db = pb[i] ?? 0;
+    if (da !== db) return da > db ? 1 : -1;
+  }
+  return 0;
+}
+
+function resolveEffectiveStatus(status: UpdateStatus | null, subject: unknown): UpdateStatus | null {
+  if (!status) return null;
+  const subjectVer = getSubjectVersion(subject);
+  if (!subjectVer || !status.latestVersion) return status;
+  return {
+    ...status,
+    currentVersion: subjectVer,
+    updateAvailable: compareSemverClient(status.latestVersion, subjectVer) > 0,
+  };
+}
+
 function usePluginUpdateStatus() {
   const [status, setStatus] = useState<UpdateStatus | null>(null);
   const [checking, setChecking] = useState(false);
@@ -496,7 +532,8 @@ function GameServerPanel() {
 
 function PluginDetailUpdateBadge({ subject }: { subject?: unknown }) {
   ensurePanelCss();
-  const { status } = usePluginUpdateStatus();
+  const { status: rawStatus } = usePluginUpdateStatus();
+  const status = resolveEffectiveStatus(rawStatus, subject);
   if (!isOwnBundleSubject(subject) || !status?.updateAvailable || !status.latestVersion) {
     return null;
   }
@@ -509,7 +546,8 @@ function PluginDetailUpdateBadge({ subject }: { subject?: unknown }) {
 
 function PluginDetailUpdateAction({ subject }: { subject?: unknown }) {
   ensurePanelCss();
-  const { status, updating, triggerUpdate } = usePluginUpdateStatus();
+  const { status: rawStatus, updating, triggerUpdate } = usePluginUpdateStatus();
+  const status = resolveEffectiveStatus(rawStatus, subject);
   if (!isOwnBundleSubject(subject) || !status?.updateAvailable || !status.latestVersion || !status.canSelfUpdate) {
     return null;
   }
@@ -528,7 +566,8 @@ function PluginDetailUpdateAction({ subject }: { subject?: unknown }) {
 
 function PluginDetailVersionSection({ subject }: { subject?: unknown }) {
   ensurePanelCss();
-  const { status, checking, updating, updateMsg, check, triggerUpdate } = usePluginUpdateStatus();
+  const { status: rawStatus, checking, updating, updateMsg, check, triggerUpdate } = usePluginUpdateStatus();
+  const status = resolveEffectiveStatus(rawStatus, subject);
   const [copied, setCopied] = useState(false);
 
   if (!isOwnBundleSubject(subject)) return null;
