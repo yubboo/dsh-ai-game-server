@@ -33,12 +33,13 @@ describe("minecraft runtime", () => {
     expect(isSafeInstanceId("../escape")).toBe(false);
   });
 
-  it("lists implemented paper core alongside planned 5-category catalog", () => {
+  it("lists implemented paper and vanilla cores alongside the planned 5-category catalog", () => {
     const runtime = new MinecraftRuntime(tmpdir());
     const cores = runtime.listCores(true);
     const categories = new Set(cores.map((c) => c.category));
     expect(categories).toEqual(new Set(["vanilla", "plugin", "modded", "hybrid", "proxy"]));
     expect(cores.find((c) => c.id === "paper")?.implemented).toBe(true);
+    expect(cores.find((c) => c.id === "vanilla")?.implemented).toBe(true);
     expect(cores.find((c) => c.id === "fabric")?.implemented).toBe(false);
   });
 
@@ -117,6 +118,105 @@ describe("minecraft runtime", () => {
       await writeFile(join(dir, "good-paper", "test.log"), "hello");
       const readLog = await goodRuntime.readInstanceFile("good-paper", "test.log");
       expect(readLog.content).toBe("hello");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("creates a vanilla instance from Mojang metadata with metadata and server SHA-1 checks", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "dsh-mc-vanilla-test-"));
+    try {
+      const payload = Buffer.from("fake-vanilla-server-jar-bytes");
+      const serverSha1 = createHash("sha1").update(payload).digest("hex");
+      const metadataText = JSON.stringify({
+        id: "1.21.4",
+        type: "release",
+        javaVersion: { component: "java-runtime-delta", majorVersion: 21 },
+        downloads: {
+          server: {
+            sha1: serverSha1,
+            size: payload.length,
+            url: "https://piston-data.mojang.com/v1/objects/example/server.jar",
+          },
+        },
+      });
+      const metadataSha1 = createHash("sha1").update(metadataText).digest("hex");
+      const manifestText = JSON.stringify({
+        latest: { release: "1.21.4", snapshot: "25w01a" },
+        versions: [
+          {
+            id: "1.21.4",
+            type: "release",
+            url: "https://piston-meta.mojang.com/v1/packages/example/1.21.4.json",
+            sha1: metadataSha1,
+          },
+          {
+            id: "25w01a",
+            type: "snapshot",
+            url: "https://piston-meta.mojang.com/v1/packages/example/25w01a.json",
+            sha1: metadataSha1,
+          },
+        ],
+      });
+      const makeFetcher = (serverPayload: Buffer, manifestSha1 = metadataSha1) => async (input: string | URL) => {
+        const url = String(input);
+        if (url.endsWith("/version_manifest_v2.json")) {
+          const manifest = JSON.parse(manifestText) as { versions: Array<{ sha1: string }> };
+          manifest.versions[0]!.sha1 = manifestSha1;
+          return new Response(JSON.stringify(manifest), { status: 200 });
+        }
+        if (url.endsWith("/1.21.4.json")) return new Response(metadataText, { status: 200 });
+        if (url.endsWith("/server.jar")) {
+          const responseBytes = new Uint8Array(serverPayload.length);
+          responseBytes.set(serverPayload);
+          return new Response(responseBytes, { status: 200 });
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      };
+      const runtime = new MinecraftRuntime(dir, {
+        fetcher: makeFetcher(payload),
+        spawnProcess: createFakeJavaSpawn('openjdk version "21.0.5"'),
+      });
+
+      expect((await runtime.listVersions("vanilla")).slice(0, 1)).toEqual(["1.21.4"]);
+      await expect(runtime.getCore("vanilla").getRelease("25w01a")).rejects.toThrow("正式版");
+      const created = await runtime.createInstance({
+        instanceId: "vanilla-test",
+        core: "vanilla",
+        minecraftVersion: "1.21.4",
+        port: 25565,
+        minRamMb: 1024,
+        maxRamMb: 2048,
+        eulaAccepted: true,
+      });
+
+      expect(created.core).toBe("vanilla");
+      expect(created.minimumJava).toBe(21);
+      expect(await readFile(join(dir, "vanilla-test", "server.jar"))).toEqual(payload);
+      expect(await readFile(join(dir, "vanilla-test", "eula.txt"), "utf8")).toContain("eula=true");
+
+      const wrongPayload = Buffer.from(payload);
+      wrongPayload[0] = wrongPayload[0]! ^ 1;
+      const badRuntime = new MinecraftRuntime(dir, {
+        fetcher: makeFetcher(wrongPayload),
+        spawnProcess: createFakeJavaSpawn('openjdk version "21.0.5"'),
+      });
+      await expect(
+        badRuntime.createInstance({
+          instanceId: "vanilla-bad-hash",
+          core: "vanilla",
+          minecraftVersion: "1.21.4",
+          port: 25566,
+          minRamMb: 1024,
+          maxRamMb: 2048,
+          eulaAccepted: true,
+        }),
+      ).rejects.toThrow("SHA-1");
+
+      const badMetadataRuntime = new MinecraftRuntime(dir, {
+        fetcher: makeFetcher(payload, "0".repeat(40)),
+      });
+      await expect(badMetadataRuntime.getCore("vanilla").getRelease("1.21.4")).rejects.toThrow("元数据 SHA-1");
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

@@ -157,7 +157,7 @@ export function GameServerPanel() {
               className={`${styles.chip} ${item.implemented ? styles.chipReady : styles.chipPlanned}`}
             >
               {item.name} · {CATEGORY_ZH[item.category] ?? item.category}
-              {item.implemented ? " ✔" : " (计划)"}
+              {item.implemented ? " · 已接入，待实测" : " (计划)"}
             </span>
           ))}
         </div>
@@ -180,7 +180,12 @@ export function GameServerPanel() {
               required
             />
             <select className={styles.input} value={core} onChange={(e) => setCore(e.target.value)}>
-              <option value="paper">Paper（插件端 · 已实现）</option>
+              {(state?.cores ?? []).filter((item) => item.implemented).length === 0 && <option value="paper">Paper</option>}
+              {(state?.cores ?? []).filter((item) => item.implemented).map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}（{CATEGORY_ZH[item.category] ?? item.category} · 已接入，待实测）
+                </option>
+              ))}
             </select>
             <input
               className={styles.input}

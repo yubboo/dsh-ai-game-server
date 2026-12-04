@@ -2,16 +2,6 @@ import type { MinecraftCoreInfo } from "@dsh-ai-game-server/contracts-core";
 
 export const PLANNED_MINECRAFT_CORES: MinecraftCoreInfo[] = [
   {
-    id: "vanilla",
-    name: "Vanilla 原版",
-    category: "vanilla",
-    description: "Mojang 官方原版 Java 服务端（计划接入）",
-    supportsPlugins: false,
-    supportsMods: false,
-    isProxy: false,
-    implemented: false,
-  },
-  {
     id: "purpur",
     name: "Purpur",
     category: "plugin",

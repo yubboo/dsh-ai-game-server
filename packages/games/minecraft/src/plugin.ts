@@ -56,7 +56,7 @@ export const minecraftPlugin = {
       {
         name: "minecraft.versions.list",
         title: "列出核心可用版本",
-        description: "查询指定 Minecraft 服务端核心（如 paper）可用的游戏版本列表。",
+        description: "查询指定 Minecraft 服务端核心（如 paper 或 vanilla）可用的游戏版本列表。",
         category: "minecraft",
         riskLevel: "read",
         requiresApproval: false,
@@ -112,7 +112,7 @@ export const minecraftPlugin = {
       {
         name: "minecraft.instance.create",
         title: "创建 Minecraft 实例",
-        description: "下载并校验指定核心（如 paper）创建本地 Minecraft 实例；必须明确传入 eulaAccepted=true 且需人工审批。",
+        description: "下载并校验指定 Minecraft 服务端核心创建本地实例；必须明确传入 eulaAccepted=true 且需人工审批。",
         category: "minecraft",
         riskLevel: "high",
         requiresApproval: true,

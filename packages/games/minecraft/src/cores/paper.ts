@@ -73,7 +73,8 @@ export class PaperCoreProvider implements MinecraftCoreProvider {
       channel: stable.channel,
       fileName: download.name,
       url: download.url,
-      sha256: download.checksums.sha256.toLowerCase(),
+      checksum: download.checksums.sha256.toLowerCase(),
+      checksumAlgorithm: "sha256",
       ...(versionDoc.version.support?.status ? { supportStatus: versionDoc.version.support.status } : {}),
     };
   }

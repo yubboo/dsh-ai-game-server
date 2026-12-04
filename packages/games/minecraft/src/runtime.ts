@@ -8,7 +8,8 @@ import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { MinecraftCoreInfo, MinecraftInstanceSummary } from "@dsh-ai-game-server/contracts-core";
 import { PLANNED_MINECRAFT_CORES } from "./cores/catalog.js";
-import { PAPER_USER_AGENT, PaperCoreProvider } from "./cores/paper.js";
+import { PaperCoreProvider } from "./cores/paper.js";
+import { VanillaCoreProvider } from "./cores/vanilla.js";
 import type {
   Fetcher,
   MinecraftCoreProvider,
@@ -24,6 +25,7 @@ const STARTUP_LOG_TIMEOUT_MS = 180_000;
 const GRACEFUL_STOP_TIMEOUT_MS = 15_000;
 const MAX_MEMORY_LOG_LINES = 500;
 const MAX_SANDBOX_READ_BYTES = 256 * 1024;
+const SERVER_DOWNLOAD_USER_AGENT = "dsh-ai-game-server (Minecraft server manager)";
 
 export interface MinecraftRuntimeOptions {
   fetcher?: Fetcher;
@@ -71,6 +73,7 @@ export class MinecraftRuntime {
     this.onLog = options.onLog ?? (() => {});
 
     this.registerCore(new PaperCoreProvider(this.fetcher));
+    this.registerCore(new VanillaCoreProvider(this.fetcher));
   }
 
   registerCore(provider: MinecraftCoreProvider): void {
@@ -147,16 +150,18 @@ export class MinecraftRuntime {
 
     try {
       const response = await this.fetcher(release.url, {
-        headers: { "User-Agent": PAPER_USER_AGENT },
+        headers: { "User-Agent": SERVER_DOWNLOAD_USER_AGENT },
       });
       if (!response.ok || !response.body) {
         throw new Error(`服务端核心下载失败，HTTP ${response.status}`);
       }
 
-      const hash = createHash("sha256");
+      const hash = createHash(release.checksumAlgorithm);
+      let downloadedBytes = 0;
       const hashTap = new Transform({
         transform(chunk: Buffer, _encoding, callback) {
           hash.update(chunk);
+          downloadedBytes += chunk.length;
           callback(null, chunk);
         },
       });
@@ -168,8 +173,12 @@ export class MinecraftRuntime {
       );
 
       const digest = hash.digest("hex");
-      if (digest !== release.sha256) {
-        throw new Error("下载文件 SHA-256 校验失败，已中止安装");
+      if (release.fileSize !== undefined && downloadedBytes !== release.fileSize) {
+        throw new Error(`下载文件大小校验失败（预期 ${release.fileSize} 字节，实际 ${downloadedBytes} 字节），已中止安装`);
+      }
+      if (digest !== release.checksum) {
+        const checksumName = release.checksumAlgorithm === "sha256" ? "SHA-256" : "SHA-1";
+        throw new Error(`下载文件 ${checksumName} 校验失败，已中止安装`);
       }
 
       await rename(temporaryJar, finalJar);

@@ -300,7 +300,7 @@ export function App() {
               {cores.map((core) => (
                 <div key={core.id} className={core.implemented ? "core-chip ready" : "core-chip planned"}>
                   <span>{core.name}</span>
-                  <small>{categoryLabel[core.category] ?? core.category} · {core.implemented ? "已实测" : "计划中"}</small>
+                  <small>{categoryLabel[core.category] ?? core.category} · {core.implemented ? "已接入，待实测" : "计划中"}</small>
                 </div>
               ))}
             </div>
@@ -311,7 +311,12 @@ export function App() {
               <label>
                 核心
                 <select value={selectedCore} onChange={(e) => setSelectedCore(e.target.value)}>
-                  <option value="paper">Paper（插件端 · 已实测）</option>
+                  {cores.filter((core) => core.implemented).length === 0 && <option value="paper">Paper</option>}
+                  {cores.filter((core) => core.implemented).map((core) => (
+                    <option key={core.id} value={core.id}>
+                      {core.name}（{categoryLabel[core.category] ?? core.category} · 已接入，待实测）
+                    </option>
+                  ))}
                 </select>
               </label>
               <label>

@@ -17,7 +17,9 @@ export interface MinecraftCoreRelease {
   channel: string;
   fileName: string;
   url: string;
-  sha256: string;
+  checksum: string;
+  checksumAlgorithm: "sha1" | "sha256";
+  fileSize?: number;
   supportStatus?: string;
 }
 

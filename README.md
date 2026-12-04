@@ -6,7 +6,7 @@
 
 - **业务与 AI 基座彻底解耦**：控制中心不内嵌托管 DSH，官方 DSH 自由升级不影响业务模块；游戏进程由宿主机独立 Daemon 托管，DSH 或面板重启不掉线。
 - **插件化游戏模块**：Daemon 基于 Cordis 构建，新游戏模块只需在 `packages/games/<game>` 中作为插件挂载即可自动被网页与 MCP 发现。
-- **Minecraft 全分类抽象**：内置原版端（`vanilla`）、插件端（`plugin`）、模组端（`modded`）、混合端（`hybrid`）、群组端（`proxy`）统一模型；首期实装并验证 `paper`（Fill v3 + 流式 SHA-256）。
+- **Minecraft 全分类抽象**：内置原版端（`vanilla`）、插件端（`plugin`）、模组端（`modded`）、混合端（`hybrid`）、群组端（`proxy`）统一模型；Paper 已有 Fill v3 + 流式 SHA-256 实现，Vanilla 官方清单与下载校验代码已接入，真实服务端环境仍待实测。
 - **纯本地存储**：控制中心状态使用 Node 24 内置 `node:sqlite` 存在 `data/control.db`，实例数据存在 `data/instances/`。
 - **安全红线**：无通用 shell、无宿主机任意文件读写、无 Docker Socket；只读工具自动执行返回结果，变更工具落库审批与审计；Minecraft 创建强制显式 EULA 确认。
 

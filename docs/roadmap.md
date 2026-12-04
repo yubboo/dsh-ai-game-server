@@ -10,7 +10,7 @@
 
 ## Phase 2：Minecraft 多大类核心补全
 
-- [ ] 原版端（Vanilla）官方 manifest 实测接入。
+- [ ] 原版端（Vanilla）官方 manifest 接入代码已完成；待用户确认 EULA 后进行真实服务端环境实测，再更新为已支持。
 - [ ] 插件端扩展（Purpur / Folia）。
 - [ ] 模组端（Fabric / NeoForge / Forge）。
 - [ ] 群组端（Velocity）。

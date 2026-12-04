@@ -101,7 +101,7 @@ export function GameServerSettings() {
                 onChange={(e) => setSettings({ ...settings, defaultCore: e.target.value })}
               >
                 <option value="paper">Paper（插件端 · 已实现）</option>
-                <option value="vanilla">Vanilla（原版端）</option>
+                <option value="vanilla">Vanilla（原版端 · 已接入，待实测）</option>
                 <option value="purpur">Purpur（插件端）</option>
                 <option value="fabric">Fabric（模组端）</option>
                 <option value="neoforge">NeoForge（模组端）</option>
