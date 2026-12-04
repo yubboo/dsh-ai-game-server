@@ -1,9 +1,14 @@
 {
   "name": "@dsh-ai-game-server/dsh-adapter",
   "version": "0.1.0",
-  "description": "DSH（DeepSeek Harness）游戏服务器 MCP 接入插件包（支持 GitHub 与本地目录安装）",
+  "description": "DSH（DeepSeek Harness）原生游戏服务器插件（支持 GitHub 与本地目录安装，内置右侧边栏控制面板）",
   "type": "module",
-  "exports": "./src/index.ts",
+  "main": "./lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json"
+  },
   "repository": {
     "type": "git",
     "url": "https://github.com/yubboo/dsh-ai-game-server.git",
@@ -16,11 +21,24 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-sidebar-right"
+      ]
     }
   },
   "files": [
+    "lib/index.js",
+    "lib/client.js",
     "cordis.patch.yml",
-    "src",
     "README.md"
-  ]
+  ],
+  "devDependencies": {
+    "@dsh-ai-game-server/minecraft": "workspace:*",
+    "@types/react": "19.3.3",
+    "react": "19.3.1",
+    "zod": "4.6.7"
+  }
 }

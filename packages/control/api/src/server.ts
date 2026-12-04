@@ -108,7 +108,7 @@ function buildDshPatchSnippet(mcpUrl: string, token: string): string {
 
 export async function startControlCenter(options: ControlCenterOptions) {
   const host = options.host ?? "127.0.0.1";
-  const requestedPort = options.port ?? 4310;
+  const requestedPort = options.port ?? 24310;
   if (!options.tls && !isLocalHost(host)) {
     throw new Error("非本机监听必须配置 TLS 证书与密钥");
   }

@@ -8,8 +8,8 @@ export default defineConfig({
     port: Number(process.env.AI_GAME_SERVER_UI_PORT ?? 5173),
     strictPort: true,
     proxy: {
-      "/api": { target: `http://127.0.0.1:${process.env.CONTROL_PORT ?? 4310}` },
-      "/mcp": { target: `http://127.0.0.1:${process.env.CONTROL_PORT ?? 4310}` },
+      "/api": { target: `http://127.0.0.1:${process.env.CONTROL_PORT ?? 24310}` },
+      "/mcp": { target: `http://127.0.0.1:${process.env.CONTROL_PORT ?? 24310}` },
     },
   },
   build: {

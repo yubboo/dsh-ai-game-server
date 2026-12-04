@@ -7,7 +7,7 @@ const instancesDir = fileURLToPath(new URL("../../../data/instances/", import.me
 
 const runtime = await startDaemon({
   dataDir,
-  controlUrl: process.env.CONTROL_URL ?? "ws://127.0.0.1:4310/daemon",
+  controlUrl: process.env.CONTROL_URL ?? "ws://127.0.0.1:24310/daemon",
   ...(process.env.GAME_CONTROL_TOKEN ? { token: process.env.GAME_CONTROL_TOKEN } : {}),
   plugins: [
     (ctx) => {

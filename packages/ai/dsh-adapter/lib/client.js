@@ -1,0 +1,381 @@
+window.__ModuleLoader__.load({
+  id: "@dsh-ai-game-server/dsh-adapter",
+  factory: (require) => {
+    var module = { exports: {} };
+    var exports = module.exports;
+"use strict";
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __export = (target, all) => {
+  for (var name2 in all)
+    __defProp(target, name2, { get: all[name2], enumerable: true });
+};
+var __copyProps = (to, from, except, desc) => {
+  if (from && typeof from === "object" || typeof from === "function") {
+    for (let key of __getOwnPropNames(from))
+      if (!__hasOwnProp.call(to, key) && key !== except)
+        __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+  }
+  return to;
+};
+var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+
+// packages/ai/dsh-adapter/src/client.tsx
+var client_exports = {};
+__export(client_exports, {
+  apply: () => apply,
+  default: () => client_default,
+  inject: () => inject,
+  name: () => name
+});
+module.exports = __toCommonJS(client_exports);
+var import_react = require("react");
+var import_jsx_runtime = require("react/jsx-runtime");
+var CATEGORY_ZH = {
+  vanilla: "\u539F\u7248\u7AEF",
+  plugin: "\u63D2\u4EF6\u7AEF",
+  modded: "\u6A21\u7EC4\u7AEF",
+  hybrid: "\u6DF7\u5408\u7AEF",
+  proxy: "\u7FA4\u7EC4\u7AEF"
+};
+var PANEL_STYLE_ID = "dsh-ai-game-server/panel.css";
+var PANEL_CSS = `
+.dgs-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: 100%;
+  overflow-y: auto;
+  padding: 14px;
+  color: var(--dsw-alias-label-primary, #e6edf5);
+  font-size: 13px;
+  box-sizing: border-box;
+}
+.dgs-card {
+  background: var(--dsw-alias-bg-layer-1, rgba(128,128,128,0.08));
+  border: 1px solid var(--dsw-alias-border-l3, rgba(128,128,128,0.22));
+  border-radius: 10px;
+  padding: 12px;
+}
+.dgs-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.dgs-title { font-weight: 600; font-size: 14px; margin: 0; }
+.dgs-muted { color: var(--dsw-alias-label-secondary, #8fa0b5); font-size: 12px; }
+.dgs-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.dgs-btn {
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--dsw-alias-border-l3, rgba(128,128,128,0.3));
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: 12px;
+}
+.dgs-btn:hover:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,0.16));
+}
+.dgs-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.dgs-input {
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--dsw-alias-border-l3, rgba(128,128,128,0.3));
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  width: 100%;
+  box-sizing: border-box;
+}
+.dgs-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }
+.dgs-chip {
+  padding: 4px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  border: 1px solid var(--dsw-alias-border-l3, rgba(128,128,128,0.28));
+}
+.dgs-chip.ready { border-color: #22c55e; }
+.dgs-chip.planned { opacity: 0.6; }
+.dgs-banner { padding: 8px 10px; border-radius: 8px; font-size: 12px; }
+.dgs-banner.ok { background: rgba(34,197,94,0.14); border: 1px solid rgba(34,197,94,0.45); }
+.dgs-banner.err { background: rgba(239,68,68,0.14); border: 1px solid rgba(239,68,68,0.45); }
+.dgs-log {
+  margin: 0;
+  padding: 8px;
+  border-radius: 8px;
+  background: rgba(0,0,0,0.22);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11px;
+  max-height: 200px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+`;
+function ensurePanelCss() {
+  if (typeof document === "undefined") return;
+  if (document.querySelector(`style[data-plugin-css="${PANEL_STYLE_ID}"]`)) return;
+  const style = document.createElement("style");
+  style.dataset.plugin = "dsh-ai-game-server";
+  style.dataset.pluginCss = PANEL_STYLE_ID;
+  style.textContent = PANEL_CSS;
+  document.head.appendChild(style);
+}
+function ServerGlyph({ size = 18 }) {
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("svg", { width: size, height: size, viewBox: "0 0 20 20", fill: "none", "aria-hidden": "true", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("rect", { x: "3", y: "3.5", width: "14", height: "5", rx: "1.4", stroke: "currentColor", strokeWidth: "1.4" }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("rect", { x: "3", y: "11.5", width: "14", height: "5", rx: "1.4", stroke: "currentColor", strokeWidth: "1.4" }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", { cx: "6.5", cy: "6", r: "0.9", fill: "currentColor" }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", { cx: "6.5", cy: "14", r: "0.9", fill: "currentColor" })
+  ] });
+}
+function GameServerPanel() {
+  ensurePanelCss();
+  const [state, setState] = (0, import_react.useState)(null);
+  const [instanceId, setInstanceId] = (0, import_react.useState)("survival-main");
+  const [core, setCore] = (0, import_react.useState)("paper");
+  const [version, setVersion] = (0, import_react.useState)("1.21.4");
+  const [port, setPort] = (0, import_react.useState)(25565);
+  const [maxRamMb, setMaxRamMb] = (0, import_react.useState)(4096);
+  const [eulaAccepted, setEulaAccepted] = (0, import_react.useState)(false);
+  const [busy, setBusy] = (0, import_react.useState)(false);
+  const [notice, setNotice] = (0, import_react.useState)("");
+  const [error, setError] = (0, import_react.useState)("");
+  const [selectedLogs, setSelectedLogs] = (0, import_react.useState)([]);
+  const loadState = (0, import_react.useCallback)(async () => {
+    try {
+      const res = await fetch("/api/dsh-game-server/state");
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? "\u8BFB\u53D6\u72B6\u6001\u5931\u8D25");
+      setState(data);
+      setError("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+  (0, import_react.useEffect)(() => {
+    void loadState();
+    const timer = setInterval(() => void loadState(), 5e3);
+    return () => clearInterval(timer);
+  }, [loadState]);
+  const callApi = async (path, init) => {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const res = await fetch(`/api/dsh-game-server${path}`, {
+        headers: { "Content-Type": "application/json" },
+        ...init
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(String(data.error ?? `HTTP ${res.status}`));
+      await loadState();
+      return data;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  };
+  const handleCheckEnv = async () => {
+    const res = await callApi("/env-check", {
+      method: "POST",
+      body: JSON.stringify({ core, minecraftVersion: version })
+    });
+    if (res) {
+      setNotice(
+        res.compatible ? `Java ${String(res.javaMajor)} \u6EE1\u8DB3 ${core} ${version} \u8981\u6C42\uFF08\u6700\u4F4E Java ${String(res.requiredJava)}\uFF09` : `Java \u4E0D\u517C\u5BB9\uFF1A\u5F53\u524D ${String(res.javaMajor ?? "\u672A\u5B89\u88C5")}\uFF0C\u9700\u8981 Java ${String(res.requiredJava)}+`
+      );
+    }
+  };
+  const handleCreate = async (event) => {
+    event.preventDefault();
+    if (!eulaAccepted) {
+      setError("\u521B\u5EFA Minecraft \u5B9E\u4F8B\u524D\u5FC5\u987B\u5148\u660E\u786E\u52FE\u9009\u540C\u610F Mojang EULA");
+      return;
+    }
+    const res = await callApi("/instances", {
+      method: "POST",
+      body: JSON.stringify({
+        instanceId: instanceId.trim(),
+        core,
+        minecraftVersion: version.trim(),
+        port,
+        minRamMb: Math.min(1024, maxRamMb),
+        maxRamMb,
+        eulaAccepted: true
+      })
+    });
+    if (res) setNotice(`\u5B9E\u4F8B ${instanceId} \u521B\u5EFA\u6210\u529F\uFF01`);
+  };
+  const handleInstanceAction = async (id, action) => {
+    const method = action === "start" || action === "stop" ? "POST" : "GET";
+    const res = await callApi(`/instances/${encodeURIComponent(id)}/${action}`, { method });
+    if (!res) return;
+    if (action === "logs" && Array.isArray(res.lines)) {
+      setSelectedLogs(res.lines);
+      setNotice(`\u5DF2\u8BFB\u53D6 ${id} \u6700\u8FD1 ${res.lines.length} \u884C\u65E5\u5FD7`);
+    } else if (typeof res.message === "string") {
+      setNotice(`${id}: ${res.message}`);
+    } else {
+      setNotice(`${id} ${action} \u5B8C\u6210`);
+    }
+  };
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dgs-wrap", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dgs-card", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dgs-head", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h3", { className: "dgs-title", children: "\u6E38\u620F\u670D\u52A1\u5668\u63A7\u5236\u9762\u677F\uFF08DSH \u539F\u751F\u96C6\u6210\uFF09" }),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", className: "dgs-btn", onClick: () => void loadState(), disabled: busy, children: "\u5237\u65B0" })
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dgs-muted", children: [
+        "\u672C\u5730\u5B58\u50A8\u76EE\u5F55\uFF1A",
+        state?.instancesDir ?? "\u52A0\u8F7D\u4E2D...",
+        " \xB7 \u76F4\u63A5\u5728\u5DE6\u4FA7\u5BF9\u8BDD\u8BA9\u5927\u80A5\u9C7C\u67E5\u73AF\u5883\u3001\u5F00\u670D\u3001\u8BFB\u65E5\u5FD7\u6392\u969C"
+      ] })
+    ] }),
+    error && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "dgs-banner err", children: error }),
+    notice && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "dgs-banner ok", children: notice }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dgs-card", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "dgs-head", children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h3", { className: "dgs-title", children: "Minecraft \u4E94\u5927\u7C7B\u6838\u5FC3" }) }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "dgs-row", children: (state?.cores ?? []).map((item) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: item.implemented ? "dgs-chip ready" : "dgs-chip planned", children: [
+        item.name,
+        " \xB7 ",
+        CATEGORY_ZH[item.category] ?? item.category,
+        item.implemented ? " \u2714" : " (\u8BA1\u5212)"
+      ] }, item.id)) })
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dgs-card", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dgs-head", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h3", { className: "dgs-title", children: "\u521B\u5EFA\u672C\u5730\u5B9E\u4F8B" }),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", className: "dgs-btn", onClick: () => void handleCheckEnv(), disabled: busy, children: "\u68C0\u6D4B Java \u73AF\u5883" })
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("form", { onSubmit: handleCreate, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dgs-grid", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "dgs-muted", children: "\u6838\u5FC3" }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("select", { className: "dgs-input", value: core, onChange: (e) => setCore(e.target.value), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: "paper", children: "Paper\uFF08\u63D2\u4EF6\u7AEF \xB7 \u5DF2\u5B9E\u6D4B\uFF09" }) })
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "dgs-muted", children: "\u5B9E\u4F8B ID" }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { className: "dgs-input", value: instanceId, onChange: (e) => setInstanceId(e.target.value), required: true })
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "dgs-muted", children: "MC \u7248\u672C" }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { className: "dgs-input", value: version, onChange: (e) => setVersion(e.target.value), required: true })
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "dgs-muted", children: "\u7AEF\u53E3 / \u6700\u5927\u5185\u5B58(MB)" }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dgs-row", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+                "input",
+                {
+                  className: "dgs-input",
+                  style: { width: "46%" },
+                  type: "number",
+                  value: port,
+                  onChange: (e) => setPort(Number(e.target.value))
+                }
+              ),
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+                "input",
+                {
+                  className: "dgs-input",
+                  style: { width: "46%" },
+                  type: "number",
+                  value: maxRamMb,
+                  onChange: (e) => setMaxRamMb(Number(e.target.value))
+                }
+              )
+            ] })
+          ] })
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { className: "dgs-row", style: { marginBottom: 8 }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { type: "checkbox", checked: eulaAccepted, onChange: (e) => setEulaAccepted(e.target.checked) }),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "dgs-muted", children: [
+            "\u6211\u5DF2\u540C\u610F",
+            " ",
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("a", { href: "https://aka.ms/MinecraftEULA", target: "_blank", rel: "noreferrer", children: "Mojang EULA" })
+          ] })
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "submit", className: "dgs-btn", disabled: busy, children: "\u521B\u5EFA\u5B9E\u4F8B\uFF08SHA-256 \u6821\u9A8C\uFF09" })
+      ] })
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dgs-card", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "dgs-head", children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("h3", { className: "dgs-title", children: [
+        "\u672C\u5730\u5B9E\u4F8B\u5217\u8868\uFF08",
+        state?.instances.length ?? 0,
+        "\uFF09"
+      ] }) }),
+      !state || state.instances.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "dgs-muted", children: "\u6682\u65E0\u672C\u5730\u5B9E\u4F8B\u3002\u4F60\u53EF\u4EE5\u5728\u4E0A\u65B9\u521B\u5EFA\uFF0C\u6216\u76F4\u63A5\u5BF9\u5927\u80A5\u9C7C\u8BF4\u201C\u5E2E\u6211\u5EFA\u4E00\u4E2A Paper \u670D\u201D\u3002" }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { display: "flex", flexDirection: "column", gap: 8 }, children: state.instances.map((inst) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dgs-card", style: { padding: 10 }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dgs-head", style: { marginBottom: 6 }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("strong", { children: [
+            inst.instanceId,
+            " (",
+            inst.core,
+            " ",
+            inst.minecraftVersion,
+            ")"
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "dgs-chip", children: inst.state })
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dgs-row", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", className: "dgs-btn", disabled: busy, onClick: () => void handleInstanceAction(inst.instanceId, "start"), children: "\u542F\u52A8" }),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", className: "dgs-btn", disabled: busy, onClick: () => void handleInstanceAction(inst.instanceId, "stop"), children: "\u4F18\u96C5\u505C\u670D" }),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", className: "dgs-btn", disabled: busy, onClick: () => void handleInstanceAction(inst.instanceId, "health"), children: "\u5065\u5EB7\u68C0\u67E5" }),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", className: "dgs-btn", disabled: busy, onClick: () => void handleInstanceAction(inst.instanceId, "logs"), children: "\u67E5\u65E5\u5FD7" })
+        ] })
+      ] }, inst.instanceId)) })
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dgs-card", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "dgs-head", children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h3", { className: "dgs-title", children: "\u670D\u52A1\u7AEF\u65E5\u5FD7" }) }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("pre", { className: "dgs-log", children: selectedLogs.length > 0 ? selectedLogs.join("\n") : (state?.logs ?? []).length > 0 ? state.logs.map((l) => `[${l.at.slice(11, 19)}] [${l.instanceId}] ${l.line}`).join("\n") : "\u6682\u65E0\u65E5\u5FD7\u8F93\u51FA\u3002" })
+    ] })
+  ] });
+}
+var name = "dsh-ai-game-server-client";
+var inject = ["sidebarRightTabs", "slots"];
+function apply(ctx) {
+  const PLUGIN_ID = "dsh-ai-game-server";
+  ctx.effect(
+    () => ctx.sidebarRightTabs.register({
+      id: PLUGIN_ID,
+      kind: "game-server",
+      priority: "extension",
+      title: () => "\u6E38\u620F\u670D\u52A1\u5668",
+      guide: [
+        {
+          id: "game-server",
+          order: 45,
+          title: () => "\u6E38\u620F\u670D\u52A1\u5668",
+          description: () => "\u7BA1\u7406 Minecraft \u591A\u6838\u5FC3\u670D\u52A1\u7AEF\u3001\u73AF\u5883\u68C0\u6D4B\u4E0E\u5B9E\u65F6\u65E5\u5FD7",
+          icon: ServerGlyph
+        }
+      ]
+    }),
+    "dsh-ai-game-server:tab-type"
+  );
+  ctx.effect(
+    () => ctx.slots.inject(
+      "sidebar.right.pane.tab",
+      () => ctx.slots.register(
+        {
+          name: "sidebar.right.pane.tab",
+          key: PLUGIN_ID
+        },
+        GameServerPanel
+      )
+    ),
+    "dsh-ai-game-server:tab-body"
+  );
+}
+var client_default = { name, inject, apply };
+
+    return module.exports;
+  }
+});

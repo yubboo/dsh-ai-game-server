@@ -1,0 +1,432 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { z } from "zod";
+import { MinecraftRuntime } from "@dsh-ai-game-server/minecraft";
+
+/**
+ * 极薄的 DSH 原生宿主插件接口声明（不强依赖 DSH 运行时包，兼容官方 DSH 升级）。
+ */
+interface DshToolDefinition {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+  timeoutMs?: number;
+  isConcurrencySafe?: (args: unknown) => boolean;
+  output: {
+    schema: Record<string, unknown>;
+    render: (args: unknown, value: unknown) => Array<{ type: "text"; text: string }>;
+  };
+  execute: (args: unknown, exec?: { signal?: AbortSignal }) => Promise<unknown>;
+}
+
+interface DshPreToolExecution {
+  readonly name: string;
+  readonly arguments: unknown;
+}
+
+type DshPreToolDecision =
+  | { kind: "allow" }
+  | { kind: "deny"; reason: string }
+  | { kind: "ask"; reason?: string; displayReason?: { en: string; zh?: string; [k: string]: string | undefined } };
+
+interface DshContext {
+  tools?: {
+    register: (definition: DshToolDefinition) => () => void;
+  };
+  webServer?: {
+    register: (route: {
+      kind: "exact" | "prefix";
+      path: string;
+      handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>;
+    }) => () => void;
+  };
+  homePaths?: {
+    home?: string;
+    data?: string;
+  };
+  inject?: (deps: string[], callback: (scopedCtx: DshContext) => void) => void;
+  effect: (callback: () => void | (() => void | Promise<void>), label?: string) => void;
+  on: (event: string, listener: (...args: any[]) => any) => () => void;
+}
+
+export interface DshGameServerConfig {
+  instancesDir?: string;
+}
+
+export const name = "dsh-ai-game-server";
+export const inject = {
+  required: ["tools"],
+  optional: ["webServer", "homePaths"],
+};
+
+const MUTATING_TOOLS = new Set([
+  "minecraft_instance_create",
+  "minecraft_instance_start",
+  "minecraft_instance_stop",
+]);
+
+function jsonOutput(): DshToolDefinition["output"] {
+  return {
+    schema: { type: "string" },
+    render: (_args, value) => [{ type: "text", text: typeof value === "string" ? value : JSON.stringify(value, null, 2) }],
+  };
+}
+
+function asJsonString(value: unknown): string {
+  return JSON.stringify(value, null, 2);
+}
+
+async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size += buf.length;
+    if (size > 512_000) throw new Error("请求体过大");
+    chunks.push(buf);
+  }
+  if (size === 0) return {};
+  return JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
+}
+
+function sendJson(res: ServerResponse, status: number, payload: unknown): void {
+  const body = JSON.stringify(payload);
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Content-Length": Buffer.byteLength(body),
+    "Cache-Control": "no-store",
+  });
+  res.end(body);
+}
+
+const createInstanceSchema = z
+  .object({
+    instanceId: z.string().min(1).max(48).regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/),
+    core: z.string().min(1).max(32).default("paper"),
+    minecraftVersion: z.string().min(1).max(32),
+    port: z.number().int().min(1024).max(65535).default(25565),
+    minRamMb: z.number().int().min(512).max(131072).default(1024),
+    maxRamMb: z.number().int().min(1024).max(131072).default(4096),
+    eulaAccepted: z.literal(true),
+  })
+  .refine((v) => v.minRamMb <= v.maxRamMb, { message: "最小内存不能高于最大内存" });
+
+export function apply(ctx: DshContext, config: DshGameServerConfig = {}): void {
+  const defaultBase = ctx.homePaths?.home
+    ? join(ctx.homePaths.home, "game-servers")
+    : join(homedir(), ".dsh", "game-servers");
+  const instancesDir = config.instancesDir?.trim() || process.env.DSH_GAME_INSTANCES_DIR || defaultBase;
+
+  const recentLogs: Array<{ at: string; instanceId: string; level: string; line: string }> = [];
+  const runtime = new MinecraftRuntime(instancesDir, {
+    onLog: (instanceId, line, level) => {
+      recentLogs.push({ at: new Date().toISOString(), instanceId, level, line });
+      if (recentLogs.length > 500) recentLogs.splice(0, recentLogs.length - 500);
+    },
+  });
+
+  // 插件卸载或 DSH 关闭时，优雅发送 stop 停止所有运行中的游戏服务端
+  ctx.effect(() => {
+    return () => runtime.dispose();
+  }, "dsh-ai-game-server:runtime-dispose");
+
+  // 1. 注册 DSH 原生工具（大肥鱼直接调用，无需额外 MCP/Token）
+  if (ctx.tools) {
+    const tools: DshToolDefinition[] = [
+      {
+        name: "minecraft_cores_list",
+        description: "列出支持的 Minecraft 服务端五大类核心（原版端/插件端/模组端/混合端/群组端）及实现状态。",
+        parameters: {
+          type: "object",
+          properties: {
+            includePlanned: { type: "boolean", description: "是否包含计划接入的核心，默认 true" },
+          },
+        },
+        timeoutMs: 15_000,
+        isConcurrencySafe: () => true,
+        output: jsonOutput(),
+        execute: async (raw) => {
+          const args = (raw ?? {}) as { includePlanned?: boolean };
+          return asJsonString({ instancesDir, cores: runtime.listCores(args.includePlanned ?? true) });
+        },
+      },
+      {
+        name: "minecraft_versions_list",
+        description: "查询指定 Minecraft 服务端核心（如 paper）可用的游戏版本列表。",
+        parameters: {
+          type: "object",
+          properties: {
+            core: { type: "string", description: "核心 ID，默认 paper" },
+          },
+        },
+        timeoutMs: 30_000,
+        isConcurrencySafe: () => true,
+        output: jsonOutput(),
+        execute: async (raw) => {
+          const args = (raw ?? {}) as { core?: string };
+          const core = args.core || "paper";
+          const versions = await runtime.listVersions(core);
+          return asJsonString({ core, versions });
+        },
+      },
+      {
+        name: "minecraft_environment_check",
+        description: "检查本机 Java 版本是否满足指定 Minecraft 核心与游戏版本的最低要求。",
+        parameters: {
+          type: "object",
+          properties: {
+            core: { type: "string", description: "核心 ID，默认 paper" },
+            minecraftVersion: { type: "string", description: "Minecraft 版本号，例如 1.21.4" },
+          },
+          required: ["minecraftVersion"],
+        },
+        timeoutMs: 30_000,
+        isConcurrencySafe: () => true,
+        output: jsonOutput(),
+        execute: async (raw) => {
+          const args = z.object({ core: z.string().default("paper"), minecraftVersion: z.string().min(1) }).parse(raw ?? {});
+          return asJsonString(await runtime.checkEnvironment(args.core, args.minecraftVersion));
+        },
+      },
+      {
+        name: "minecraft_instances_list",
+        description: "列出本地磁盘上所有已创建的 Minecraft 游戏服务器实例及运行状态。",
+        parameters: { type: "object", properties: {} },
+        timeoutMs: 15_000,
+        isConcurrencySafe: () => true,
+        output: jsonOutput(),
+        execute: async () => asJsonString({ instancesDir, instances: await runtime.listInstances() }),
+      },
+      {
+        name: "minecraft_instance_create",
+        description: "下载并校验 SHA-256 创建本地 Minecraft 服务端实例。必须由用户明确同意 Mojang EULA（eulaAccepted=true）并通过审批。",
+        parameters: {
+          type: "object",
+          properties: {
+            instanceId: { type: "string", description: "实例 ID（字母数字下划线连字符）" },
+            core: { type: "string", description: "核心 ID，默认 paper" },
+            minecraftVersion: { type: "string", description: "Minecraft 版本，例如 1.21.4" },
+            port: { type: "integer", description: "服务端端口，默认 25565" },
+            minRamMb: { type: "integer", description: "最小内存 MB，默认 1024" },
+            maxRamMb: { type: "integer", description: "最大内存 MB，默认 4096" },
+            eulaAccepted: { type: "boolean", description: "必须为 true（用户已明确同意 https://aka.ms/MinecraftEULA）" },
+          },
+          required: ["instanceId", "minecraftVersion", "eulaAccepted"],
+        },
+        timeoutMs: 300_000,
+        isConcurrencySafe: () => false,
+        output: jsonOutput(),
+        execute: async (raw) => {
+          const input = createInstanceSchema.parse(raw ?? {});
+          return asJsonString(await runtime.createInstance(input));
+        },
+      },
+      {
+        name: "minecraft_instance_start",
+        description: "启动指定的本地 Minecraft 服务端实例并探测监听端口就绪。",
+        parameters: {
+          type: "object",
+          properties: { instanceId: { type: "string", description: "实例 ID" } },
+          required: ["instanceId"],
+        },
+        timeoutMs: 240_000,
+        isConcurrencySafe: () => false,
+        output: jsonOutput(),
+        execute: async (raw) => {
+          const { instanceId } = z.object({ instanceId: z.string().min(1) }).parse(raw ?? {});
+          return asJsonString(await runtime.startInstance(instanceId));
+        },
+      },
+      {
+        name: "minecraft_instance_stop",
+        description: "向指定 Minecraft 实例发送优雅停服指令（stop）保存存档并退出。",
+        parameters: {
+          type: "object",
+          properties: { instanceId: { type: "string", description: "实例 ID" } },
+          required: ["instanceId"],
+        },
+        timeoutMs: 60_000,
+        isConcurrencySafe: () => false,
+        output: jsonOutput(),
+        execute: async (raw) => {
+          const { instanceId } = z.object({ instanceId: z.string().min(1) }).parse(raw ?? {});
+          return asJsonString(await runtime.stopInstance(instanceId));
+        },
+      },
+      {
+        name: "minecraft_instance_health",
+        description: "检查指定 Minecraft 实例的进程存活与监听端口连通状态。",
+        parameters: {
+          type: "object",
+          properties: { instanceId: { type: "string", description: "实例 ID" } },
+          required: ["instanceId"],
+        },
+        timeoutMs: 15_000,
+        isConcurrencySafe: () => true,
+        output: jsonOutput(),
+        execute: async (raw) => {
+          const { instanceId } = z.object({ instanceId: z.string().min(1) }).parse(raw ?? {});
+          return asJsonString(await runtime.checkHealth(instanceId));
+        },
+      },
+      {
+        name: "minecraft_logs_tail",
+        description: "读取指定 Minecraft 实例最近的控制台日志或 logs/latest.log，可按关键字（如 ERROR/WARN）检索排障。",
+        parameters: {
+          type: "object",
+          properties: {
+            instanceId: { type: "string", description: "实例 ID" },
+            lines: { type: "integer", description: "返回行数，默认 100，最大 500" },
+            keyword: { type: "string", description: "可选过滤关键字，例如 ERROR" },
+          },
+          required: ["instanceId"],
+        },
+        timeoutMs: 15_000,
+        isConcurrencySafe: () => true,
+        output: jsonOutput(),
+        execute: async (raw) => {
+          const args = z
+            .object({
+              instanceId: z.string().min(1),
+              lines: z.number().int().min(1).max(500).optional(),
+              keyword: z.string().optional(),
+            })
+            .parse(raw ?? {});
+          return asJsonString(await runtime.tailLogs(args.instanceId, args.lines ?? 100, args.keyword));
+        },
+      },
+      {
+        name: "minecraft_files_read",
+        description: "只读获取实例沙箱内的配置文件或崩溃报告（如 server.properties、plugins/*/config.yml、crash-reports/*）。严禁越出实例目录。",
+        parameters: {
+          type: "object",
+          properties: {
+            instanceId: { type: "string", description: "实例 ID" },
+            relativePath: { type: "string", description: "实例目录内相对路径，如 server.properties" },
+          },
+          required: ["instanceId", "relativePath"],
+        },
+        timeoutMs: 15_000,
+        isConcurrencySafe: () => true,
+        output: jsonOutput(),
+        execute: async (raw) => {
+          const args = z.object({ instanceId: z.string().min(1), relativePath: z.string().min(1) }).parse(raw ?? {});
+          return asJsonString(await runtime.readInstanceFile(args.instanceId, args.relativePath));
+        },
+      },
+    ];
+
+    for (const def of tools) {
+      ctx.effect(() => ctx.tools!.register(def), `dsh-ai-game-server:tool:${def.name}`);
+    }
+
+    // 2. 挂载 DSH 原生审批门禁（变更操作弹出 DSH 原生审批卡片；未同意 EULA 直接拒绝）
+    ctx.on("tools/pre-execute", async (exec: DshPreToolExecution, next: () => Promise<DshPreToolDecision>) => {
+      if (!MUTATING_TOOLS.has(exec.name)) {
+        return next();
+      }
+      if (exec.name === "minecraft_instance_create") {
+        const args = (exec.arguments ?? {}) as { eulaAccepted?: unknown; instanceId?: string; core?: string; minecraftVersion?: string };
+        if (args.eulaAccepted !== true) {
+          return {
+            kind: "deny",
+            reason: "创建 Minecraft 实例前必须由用户明确同意 Mojang EULA (https://aka.ms/MinecraftEULA) 并传入 eulaAccepted=true。",
+          };
+        }
+        return {
+          kind: "ask",
+          reason: `Create Minecraft instance ${args.instanceId ?? ""} (${args.core ?? "paper"} ${args.minecraftVersion ?? ""}) with EULA accepted.`,
+          displayReason: {
+            en: `Allow creating Minecraft server "${args.instanceId ?? ""}" (${args.core ?? "paper"} ${args.minecraftVersion ?? ""})?`,
+            zh: `是否批准创建 Minecraft 服务端「${args.instanceId ?? ""}」（${args.core ?? "paper"} ${args.minecraftVersion ?? ""}，已确认 Mojang EULA）？`,
+          },
+        };
+      }
+      const args = (exec.arguments ?? {}) as { instanceId?: string };
+      const isStart = exec.name === "minecraft_instance_start";
+      return {
+        kind: "ask",
+        reason: `${isStart ? "Start" : "Stop"} Minecraft instance ${args.instanceId ?? ""}.`,
+        displayReason: {
+          en: `Allow ${isStart ? "starting" : "stopping"} Minecraft server "${args.instanceId ?? ""}"?`,
+          zh: `是否批准${isStart ? "启动" : "优雅停止"} Minecraft 服务端「${args.instanceId ?? ""}」？`,
+        },
+      };
+    });
+  }
+
+  // 3. 在 DSH 自身 WebServer 上挂载同源控制面板 API（零额外端口，直接供 DSH 右侧边栏面板调用）
+  const mountWebRoutes = (targetCtx: DshContext) => {
+    if (!targetCtx.webServer) return;
+    targetCtx.effect(
+      () =>
+        targetCtx.webServer!.register({
+          kind: "prefix",
+          path: "/api/dsh-game-server",
+          handler: async (req, res) => {
+            const url = new URL(req.url ?? "/", "http://127.0.0.1");
+            const subPath = url.pathname.replace(/^\/api\/dsh-game-server/, "") || "/";
+            try {
+              if (req.method === "GET" && subPath === "/state") {
+                const instances = await runtime.listInstances();
+                sendJson(res, 200, {
+                  instancesDir,
+                  cores: runtime.listCores(true),
+                  instances,
+                  logs: recentLogs.slice(-100),
+                });
+                return;
+              }
+              if (req.method === "POST" && subPath === "/env-check") {
+                const body = await readJsonBody(req);
+                const core = typeof body.core === "string" ? body.core : "paper";
+                const mcVersion = typeof body.minecraftVersion === "string" ? body.minecraftVersion : "1.21.4";
+                sendJson(res, 200, await runtime.checkEnvironment(core, mcVersion));
+                return;
+              }
+              if (req.method === "POST" && subPath === "/instances") {
+                const input = createInstanceSchema.parse(await readJsonBody(req));
+                sendJson(res, 201, await runtime.createInstance(input));
+                return;
+              }
+              const actionMatch = subPath.match(/^\/instances\/([a-zA-Z0-9_-]+)\/(start|stop|health|logs)$/);
+              if (actionMatch) {
+                const id = actionMatch[1]!;
+                const action = actionMatch[2]!;
+                if (action === "start" && req.method === "POST") {
+                  sendJson(res, 200, await runtime.startInstance(id));
+                  return;
+                }
+                if (action === "stop" && req.method === "POST") {
+                  sendJson(res, 200, await runtime.stopInstance(id));
+                  return;
+                }
+                if (action === "health" && req.method === "GET") {
+                  sendJson(res, 200, await runtime.checkHealth(id));
+                  return;
+                }
+                if (action === "logs" && req.method === "GET") {
+                  const keyword = url.searchParams.get("keyword") ?? undefined;
+                  sendJson(res, 200, await runtime.tailLogs(id, 120, keyword));
+                  return;
+                }
+              }
+              sendJson(res, 404, { error: "找不到接口" });
+            } catch (error) {
+              sendJson(res, 400, { error: error instanceof Error ? error.message : String(error) });
+            }
+          },
+        }),
+      "dsh-ai-game-server:web-routes",
+    );
+  };
+
+  if (ctx.webServer) {
+    mountWebRoutes(ctx);
+  } else if (ctx.inject) {
+    ctx.inject(["webServer"], mountWebRoutes);
+  }
+}
+
+export default { name, inject, apply };

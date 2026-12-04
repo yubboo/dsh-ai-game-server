@@ -5,7 +5,7 @@ import { startControlCenter } from "@dsh-ai-game-server/control-api";
 
 const dataDir = fileURLToPath(new URL("../../../data/", import.meta.url));
 const host = process.env.CONTROL_HOST ?? "127.0.0.1";
-const port = Number(process.env.CONTROL_PORT ?? 4310);
+const port = Number(process.env.CONTROL_PORT ?? 24310);
 const certPath = process.env.CONTROL_TLS_CERT;
 const keyPath = process.env.CONTROL_TLS_KEY;
 

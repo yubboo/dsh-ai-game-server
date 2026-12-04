@@ -23,7 +23,7 @@ pnpm install
 pnpm dev
 ```
 
-默认仅监听 `127.0.0.1:4310`（控制中心）和 `127.0.0.1:5173`（开发界面）。也可以双击根目录的 `启动游戏服务器.bat`。
+默认仅监听 `127.0.0.1:24310`（控制中心单端口同时托管网页、API、MCP 与 Daemon 通道；仅前端热更新开发时才额外使用 `5173`）。也可以双击根目录的 `启动游戏服务器.bat`。
 
 ## 接入外部官方 DSH（本机 / 1Panel / 宝塔）
 
@@ -34,7 +34,7 @@ pnpm dev
 2. **本地目录路径安装**（本机开发可直接填写）：
    `E:\ai-game-server\packages\ai\dsh-adapter` 或仓库根目录 `E:\ai-game-server`
 
-安装后在 DSH 环境中配置 `GAME_CONTROL_TOKEN`（控制中心启动时打印，保存在 `data/control.token`）以及可选的 `DSH_GAME_MCP_URL`（默认 `http://127.0.0.1:4310/mcp`），或在控制中心界面复制生成的 `cordis.patch.yml` 覆盖配置。
+安装后在 DSH 环境中配置 `GAME_CONTROL_TOKEN`（控制中心启动时打印，保存在 `data/control.token`）以及可选的 `DSH_GAME_MCP_URL`（默认 `http://127.0.0.1:24310/mcp`），或在控制中心界面复制生成的 `cordis.patch.yml` 覆盖配置。
 
 ## 目录结构
 

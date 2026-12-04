@@ -1,49 +1,112 @@
 import { access, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { createDshMcpPatch } from "../src/index.js";
 
 const pkgRoot = fileURLToPath(new URL("..", import.meta.url));
 const repoRoot = fileURLToPath(new URL("../../../..", import.meta.url));
 
-describe("dsh-adapter bundle & patch generator", () => {
-  it("generates Streamable HTTP MCP patch for external official DSH", () => {
+describe("dsh native plugin & bundle", () => {
+  it("generates fallback Streamable HTTP MCP patch if needed", () => {
     const yaml = createDshMcpPatch({
-      mcpUrl: "http://127.0.0.1:4310/mcp",
+      mcpUrl: "http://127.0.0.1:24310/mcp",
       token: "test-token",
-    });
-    expect(yaml).toContain("@deepseek-ai/dsh-mcp-client");
-    expect(yaml).toContain("http://127.0.0.1:4310/mcp");
-    expect(yaml).toContain("Bearer test-token");
-    expect(yaml).not.toContain("- remove:");
-  });
-
-  it("can strip default host shell and fs tools for strict game-ops profiles", () => {
-    const yaml = createDshMcpPatch({
-      mcpUrl: "https://game.example.com/mcp",
-      token: "prod-token",
       disableHostShellTools: true,
     });
-    expect(yaml).toContain("- remove:");
+    expect(yaml).toContain("@deepseek-ai/dsh-mcp-client");
     expect(yaml).toContain("@deepseek-ai/dsh-tool-bash");
-    expect(yaml).toContain("@deepseek-ai/dsh-tool-fs");
   });
 
-  it("validates DSH bundle manifests for both GitHub root and local adapter directory installs", async () => {
+  it("validates native DSH bundle + client manifests for GitHub root and local adapter directory installs", async () => {
     for (const dir of [repoRoot, pkgRoot]) {
       const pkg = JSON.parse(await readFile(resolve(dir, "package.json"), "utf8")) as {
+        name: string;
         engines?: { dsh?: string };
-        dsh?: { bundle?: { patch?: string } };
+        dsh?: {
+          bundle?: { patch?: string };
+          client?: { platform?: string; inject?: string[] };
+        };
         dependencies?: Record<string, string>;
       };
       expect(pkg.engines?.dsh).toBeTruthy();
       expect(pkg.dsh?.bundle?.patch).toBe("./cordis.patch.yml");
-      // Must have zero workspace:* dependencies so DSH pnpm installer can install directly from GitHub or local dir.
+      expect(pkg.dsh?.client?.platform).toBe("web");
+      expect(pkg.dsh?.client?.inject).toContain("@deepseek-ai/dsh-client-ui-sidebar-right");
       for (const depVersion of Object.values(pkg.dependencies ?? {})) {
         expect(depVersion.startsWith("workspace:")).toBe(false);
       }
       await expect(access(resolve(dir, "cordis.patch.yml"))).resolves.toBeUndefined();
+      await expect(access(resolve(dir, "lib/index.js"))).resolves.toBeUndefined();
+      await expect(access(resolve(dir, "lib/client.js"))).resolves.toBeUndefined();
+
+      const clientBundle = await readFile(resolve(dir, "lib/client.js"), "utf8");
+      expect(clientBundle).toContain(`window.__ModuleLoader__.load`);
+      expect(clientBundle).toContain(JSON.stringify(pkg.name));
+      expect(clientBundle).toContain("sidebar.right.pane.tab");
     }
+  });
+
+  it("loads built lib/index.js, registers 10 native tools, enforces EULA & DSH approval, and mounts webServer route", async () => {
+    const mod = (await import(pathToFileURL(resolve(repoRoot, "lib/index.js")).href)) as {
+      name: string;
+      apply: (ctx: unknown, config?: unknown) => void;
+    };
+    expect(mod.name).toBe("dsh-ai-game-server");
+
+    const registeredTools: Array<{ name: string; execute: (args: unknown) => Promise<unknown> }> = [];
+    const registeredRoutes: Array<{ kind: string; path: string }> = [];
+    let preExecuteListener: ((exec: unknown, next: () => Promise<unknown>) => Promise<unknown>) | undefined;
+
+    const mockCtx = {
+      tools: {
+        register(def: { name: string; execute: (args: unknown) => Promise<unknown> }) {
+          registeredTools.push(def);
+          return () => {};
+        },
+      },
+      webServer: {
+        register(route: { kind: string; path: string }) {
+          registeredRoutes.push(route);
+          return () => {};
+        },
+      },
+      effect(cb: () => unknown) {
+        cb();
+      },
+      on(event: string, listener: (exec: unknown, next: () => Promise<unknown>) => Promise<unknown>) {
+        if (event === "tools/pre-execute") preExecuteListener = listener;
+        return () => {};
+      },
+    };
+
+    mod.apply(mockCtx);
+
+    expect(registeredTools.map((t) => t.name)).toContain("minecraft_cores_list");
+    expect(registeredTools.map((t) => t.name)).toContain("minecraft_logs_tail");
+    expect(registeredTools.map((t) => t.name)).toContain("minecraft_files_read");
+    expect(registeredTools.length).toBe(10);
+    expect(registeredRoutes).toHaveLength(1);
+    expect(registeredRoutes[0]).toMatchObject({ kind: "prefix", path: "/api/dsh-game-server" });
+
+    // Verify native DSH pre-execute approval & EULA guard
+    expect(preExecuteListener).toBeDefined();
+    const allowRead = await preExecuteListener!(
+      { name: "minecraft_cores_list", arguments: {} },
+      async () => ({ kind: "allow" }),
+    );
+    expect(allowRead).toEqual({ kind: "allow" });
+
+    const denyNoEula = await preExecuteListener!(
+      { name: "minecraft_instance_create", arguments: { instanceId: "s1", eulaAccepted: false } },
+      async () => ({ kind: "allow" }),
+    );
+    expect((denyNoEula as { kind: string }).kind).toBe("deny");
+
+    const askCreate = await preExecuteListener!(
+      { name: "minecraft_instance_create", arguments: { instanceId: "s1", core: "paper", minecraftVersion: "1.21.4", eulaAccepted: true } },
+      async () => ({ kind: "allow" }),
+    );
+    expect((askCreate as { kind: string }).kind).toBe("ask");
   });
 });

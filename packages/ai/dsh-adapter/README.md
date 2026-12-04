@@ -26,9 +26,9 @@ E:\ai-game-server\packages\ai\dsh-adapter
 
 ## 连接配置
 
-插件默认通过 `@deepseek-ai/dsh-mcp-client` 连接 `http://127.0.0.1:4310/mcp`，并读取以下环境变量：
+插件默认通过 `@deepseek-ai/dsh-mcp-client` 连接 `http://127.0.0.1:24310/mcp`，并读取以下环境变量：
 
-- `DSH_GAME_MCP_URL`：控制中心 MCP 地址（默认 `http://127.0.0.1:4310/mcp`；1Panel/远程部署可设为你的反代地址）
+- `DSH_GAME_MCP_URL`：控制中心 MCP 地址（默认 `http://127.0.0.1:24310/mcp`；1Panel/远程部署可设为你的反代地址）
 - `GAME_CONTROL_TOKEN`：控制中心 Bearer 访问令牌（本机启动控制中心后会打印或保存在 `data/control.token`）
 
 未配置令牌或控制中心未启动时，插件已设置 `failOnStartupError: false`，**不会影响 DSH 正常启动**。

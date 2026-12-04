@@ -1,30 +1,247 @@
 ﻿[CmdletBinding()]
-param(
-    [ValidateSet("Menu", "Services")]
-    [string]$Mode = "Menu",
-
-    [int]$ControlPort = 0,
-    [int]$UiPort = 0,
-
-    [switch]$DependenciesReady,
-
-    [ValidateSet("Browser", "Desktop")]
-    [string]$LaunchKind = "Browser"
-)
+param()
 
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
 $RepositoryUrl = "https://github.com/yubboo/dsh-ai-game-server.git"
+$DshPluginDir = Join-Path $ProjectRoot "packages\ai\dsh-adapter"
+$ControlPort = 24310
+$PidFile = Join-Path $ProjectRoot "data\dev-services.pid"
+$LogDir = Join-Path $ProjectRoot "data\logs"
+$LogFile = Join-Path $LogDir "service.log"
+
+try {
+    [Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false)
+    [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+    $Host.UI.RawUI.WindowTitle = "DSH AI 游戏服务器 · 开发控制台"
+}
+catch { }
+
 Set-Location -LiteralPath $ProjectRoot
+
+# ─── 彩色输出组件 ───────────────────────────────────────────────
+
+function Write-Ok {
+    param([string]$Message)
+    Write-Host "  ✔ " -NoNewline -ForegroundColor Green
+    Write-Host $Message -ForegroundColor White
+}
+
+function Write-Info {
+    param([string]$Message)
+    Write-Host "  ● " -NoNewline -ForegroundColor Cyan
+    Write-Host $Message -ForegroundColor Gray
+}
+
+function Write-Step {
+    param([string]$Message)
+    Write-Host "  ▸ " -NoNewline -ForegroundColor Yellow
+    Write-Host $Message -ForegroundColor Yellow
+}
+
+function Write-Warn {
+    param([string]$Message)
+    Write-Host "  ▲ " -NoNewline -ForegroundColor DarkYellow
+    Write-Host $Message -ForegroundColor Yellow
+}
+
+function Write-Err {
+    param([string]$Message)
+    Write-Host "  ✖ " -NoNewline -ForegroundColor Red
+    Write-Host $Message -ForegroundColor Red
+}
+
+function Write-Divider {
+    Write-Host "  ──────────────────────────────────────────────────────────────" -ForegroundColor DarkGray
+}
+
+function Write-SectionTitle {
+    param([string]$Title, [ConsoleColor]$Color = [ConsoleColor]::Cyan)
+    Write-Host ""
+    Write-Host "  【$Title】" -ForegroundColor $Color
+}
+
+function Write-MenuItem {
+    param(
+        [string]$Key,
+        [string]$Label,
+        [string]$Hint = "",
+        [ConsoleColor]$KeyColor = [ConsoleColor]::Cyan
+    )
+    Write-Host "    " -NoNewline
+    Write-Host "【$Key】" -NoNewline -ForegroundColor $KeyColor
+    Write-Host " $Label" -NoNewline -ForegroundColor White
+    if ($Hint) {
+        Write-Host "  $Hint" -ForegroundColor DarkGray
+    }
+    else {
+        Write-Host ""
+    }
+}
+
+# ─── 端口与进程管理 ─────────────────────────────────────────────
+
+function Test-ControlCenterAlive {
+    try {
+        $r = Invoke-WebRequest -Uri "http://127.0.0.1:$ControlPort/api/health" -UseBasicParsing -TimeoutSec 1
+        if ($r.StatusCode -ne 200) { return $false }
+        $json = $r.Content | ConvertFrom-Json
+        return ($json.ok -eq $true)
+    }
+    catch {
+        return $false
+    }
+}
+
+function Get-ListeningPidsOnPort {
+    param([Parameter(Mandatory = $true)][int]$Port)
+    $pids = @()
+    try {
+        $conns = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
+        foreach ($c in $conns) {
+            if ($c.OwningProcess -and $c.OwningProcess -gt 0 -and ($pids -notcontains $c.OwningProcess)) {
+                $pids += [int]$c.OwningProcess
+            }
+        }
+    }
+    catch { }
+    return $pids
+}
+
+function Stop-ProcessTreeSafe {
+    param([int]$TargetPid)
+    if ($TargetPid -le 0) { return }
+    $proc = Get-Process -Id $TargetPid -ErrorAction SilentlyContinue
+    if (-not $proc) { return }
+    $allowed = @("node", "cmd", "powershell", "pwsh", "conhost")
+    if ($allowed -notcontains $proc.ProcessName.ToLower()) {
+        Write-Warn "端口被非开发进程 $($proc.ProcessName) (PID $TargetPid) 占用，已跳过强制终止。"
+        return
+    }
+    & taskkill /PID $TargetPid /T /F 2>$null | Out-Null
+}
+
+function Stop-BackgroundServices {
+    param([switch]$Quiet)
+
+    $stoppedAny = $false
+    if (Test-Path -LiteralPath $PidFile) {
+        $savedRaw = (Get-Content -LiteralPath $PidFile -Raw -ErrorAction SilentlyContinue)
+        if ($savedRaw) {
+            $savedPid = 0
+            if ([int]::TryParse($savedRaw.Trim(), [ref]$savedPid) -and $savedPid -gt 0) {
+                $proc = Get-Process -Id $savedPid -ErrorAction SilentlyContinue
+                if ($proc) {
+                    if (-not $Quiet) { Write-Step "正在停止旧的后台服务树 (PID $savedPid)..." }
+                    Stop-ProcessTreeSafe -TargetPid $savedPid
+                    $stoppedAny = $true
+                }
+            }
+        }
+        Remove-Item -LiteralPath $PidFile -Force -ErrorAction SilentlyContinue
+    }
+
+    $pids = Get-ListeningPidsOnPort -Port $ControlPort
+    foreach ($p in $pids) {
+        if (-not $Quiet) { Write-Step "清理端口 $ControlPort 上的旧服务进程 (PID $p)..." }
+        Stop-ProcessTreeSafe -TargetPid $p
+        $stoppedAny = $true
+    }
+
+    if ($stoppedAny) {
+        Start-Sleep -Milliseconds 800
+        if (-not $Quiet) { Write-Ok "旧服务已清理，端口 $ControlPort 已释放。" }
+    }
+    elseif (-not $Quiet) {
+        Write-Info "当前没有运行中的后台服务。"
+    }
+}
+
+# ─── 环境探测 ───────────────────────────────────────────────────
+
+function Get-QuickEnvStatus {
+    $nodeVer = "未安装"
+    $nodeOk = $false
+    if (Get-Command node -ErrorAction SilentlyContinue) {
+        $raw = (& node --version 2>$null | Select-Object -First 1)
+        if ($raw) {
+            $nodeVer = $raw.Trim()
+            $parsed = $null
+            if ([version]::TryParse($nodeVer.TrimStart("v"), [ref]$parsed) -and $parsed -ge [version]"24.9.0") {
+                $nodeOk = $true
+            }
+        }
+    }
+
+    $pnpmVer = "未安装"
+    $pnpmOk = $false
+    if (Get-Command pnpm -ErrorAction SilentlyContinue) {
+        $raw = (& pnpm --version 2>$null | Select-Object -First 1)
+        if ($raw) {
+            $pnpmVer = "v" + $raw.Trim()
+            if ($raw.Trim() -match "^11\.") { $pnpmOk = $true }
+        }
+    }
+
+    $gitBranch = "未关联"
+    $dirtyCount = 0
+    if (Get-Command git -ErrorAction SilentlyContinue) {
+        $prev = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        try {
+            $brLines = @(& git -C $ProjectRoot rev-parse --abbrev-ref HEAD 2>$null)
+            if ($LASTEXITCODE -eq 0 -and $brLines.Count -gt 0 -and $brLines[0]) {
+                $gitBranch = "$($brLines[0])".Trim()
+                $st = @(& git -C $ProjectRoot status --porcelain 2>$null)
+                $dirtyCount = $st.Count
+            }
+        }
+        finally { $ErrorActionPreference = $prev }
+    }
+
+    $tokenPath = Join-Path $ProjectRoot "data\control.token"
+    $hasToken = Test-Path -LiteralPath $tokenPath
+    $serviceRunning = Test-ControlCenterAlive
+
+    return [PSCustomObject]@{
+        NodeVer        = $nodeVer
+        NodeOk         = $nodeOk
+        PnpmVer        = $pnpmVer
+        PnpmOk         = $pnpmOk
+        GitBranch      = $gitBranch
+        DirtyCount     = $dirtyCount
+        HasToken       = $hasToken
+        ServiceRunning = $serviceRunning
+    }
+}
 
 function Write-Header {
     Clear-Host
-    Write-Host "====================================================" -ForegroundColor Cyan
-    Write-Host "              AI 游戏服务器开发工具" -ForegroundColor Cyan
-    Write-Host "====================================================" -ForegroundColor Cyan
-    Write-Host "项目目录：$ProjectRoot"
+    $envInfo = Get-QuickEnvStatus
+
     Write-Host ""
+    Write-Host "  【 DSH AI GAME SERVER · 游戏服务器自动化开发控制台 】" -ForegroundColor Cyan
+    Write-Divider
+
+    Write-Host "  目录: " -NoNewline -ForegroundColor DarkGray
+    Write-Host $ProjectRoot -ForegroundColor Gray
+
+    Write-Host "  状态: " -NoNewline -ForegroundColor DarkGray
+    Write-Host "控制中心 " -NoNewline -ForegroundColor DarkGray
+    Write-Host ($(if ($envInfo.ServiceRunning) { "运行中 (:$ControlPort)" } else { "未启动" })) -NoNewline -ForegroundColor ($(if ($envInfo.ServiceRunning) { "Green" } else { "DarkGray" }))
+    Write-Host "  |  Node " -NoNewline -ForegroundColor DarkGray
+    Write-Host $envInfo.NodeVer -NoNewline -ForegroundColor ($(if ($envInfo.NodeOk) { "Green" } else { "Red" }))
+    Write-Host "  |  pnpm " -NoNewline -ForegroundColor DarkGray
+    Write-Host $envInfo.PnpmVer -NoNewline -ForegroundColor ($(if ($envInfo.PnpmOk) { "Green" } else { "Red" }))
+    Write-Host "  |  Git " -NoNewline -ForegroundColor DarkGray
+    Write-Host $envInfo.GitBranch -NoNewline -ForegroundColor Magenta
+    if ($envInfo.DirtyCount -gt 0) {
+        Write-Host " ($($envInfo.DirtyCount) 待提交)" -ForegroundColor Yellow
+    }
+    else {
+        Write-Host " (干净)" -ForegroundColor Green
+    }
 }
 
 function Assert-Toolchain {
@@ -38,15 +255,15 @@ function Assert-Toolchain {
     $nodeText = (& node --version | Select-Object -First 1).Trim().TrimStart("v")
     $nodeVersion = $null
     if (-not [version]::TryParse($nodeText, [ref]$nodeVersion) -or $nodeVersion -lt [version]"24.9.0") {
-        throw "当前 Node.js 为 $nodeText；项目需要 24.9 或更新版本。脚本不会自动安装全局软件。"
+        throw "当前 Node.js 为 $nodeText；项目需要 24.9 或更新版本。"
     }
 
     $pnpmText = (& pnpm --version | Select-Object -First 1).Trim()
     if ($pnpmText -notmatch "^11\.") {
-        throw "当前 pnpm 为 $pnpmText；项目需要 pnpm 11。脚本不会自动安装全局软件。"
+        throw "当前 pnpm 为 $pnpmText；项目需要 pnpm 11。"
     }
 
-    Write-Host "Node.js $nodeText · pnpm $pnpmText" -ForegroundColor DarkGray
+    Write-Info "工具链检查通过：Node.js v$nodeText · pnpm v$pnpmText"
 }
 
 function Install-Dependencies {
@@ -55,7 +272,7 @@ function Install-Dependencies {
         throw "找不到 pnpm-lock.yaml，无法按锁定版本安装依赖。"
     }
 
-    Write-Host "检查并补齐依赖；pnpm 会复用已有内容，只获取缺失的依赖。" -ForegroundColor Yellow
+    Write-Step "检查并补齐依赖（复用已有缓存，按锁文件安装）..."
     $previousPreference = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
     try {
@@ -68,39 +285,7 @@ function Install-Dependencies {
     if ($installExitCode -ne 0) {
         throw "依赖安装失败，退出代码：$installExitCode"
     }
-    Write-Host "依赖检查完成。" -ForegroundColor Green
-}
-
-function Test-LocalPortAvailable {
-    param([Parameter(Mandatory = $true)][int]$Port)
-
-    $listener = $null
-    try {
-        $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $Port)
-        $listener.Start()
-        return $true
-    }
-    catch {
-        return $false
-    }
-    finally {
-        if ($null -ne $listener) { $listener.Stop() }
-    }
-}
-
-function Get-AvailableLocalPort {
-    param([Parameter(Mandatory = $true)][int]$PreferredPort)
-
-    if (Test-LocalPortAvailable -Port $PreferredPort) { return $PreferredPort }
-
-    $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
-    try {
-        $listener.Start()
-        return ([System.Net.IPEndPoint]$listener.LocalEndpoint).Port
-    }
-    finally {
-        $listener.Stop()
-    }
+    Write-Ok "依赖检查完成。"
 }
 
 function Find-EdgePath {
@@ -118,78 +303,143 @@ function Find-EdgePath {
     return $null
 }
 
-function Wait-ForService {
-    param(
-        [Parameter(Mandatory = $true)][int]$Port,
-        [Parameter(Mandatory = $true)][string]$Path
-    )
-
-    $url = "http://127.0.0.1:$Port$Path"
+function Wait-ForControlCenter {
     for ($attempt = 0; $attempt -lt 45; $attempt++) {
-        try {
-            $response = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 2
-            if ($response.StatusCode -ge 200 -and $response.StatusCode -lt 500) { return $true }
-        }
-        catch { }
+        if (Test-ControlCenterAlive) { return $true }
         Start-Sleep -Seconds 1
     }
     return $false
 }
 
-function Start-Platform {
+function Start-PlatformBackground {
     param([ValidateSet("Browser", "Desktop")][string]$WindowMode)
 
     Install-Dependencies
-    $selectedControlPort = Get-AvailableLocalPort -PreferredPort 4310
-    $selectedUiPort = Get-AvailableLocalPort -PreferredPort 5173
-    if ($selectedControlPort -ne 4310) {
-        Write-Host "端口 4310 已占用，控制中心改用 $selectedControlPort。" -ForegroundColor Yellow
-    }
-    if ($selectedUiPort -ne 5173) {
-        Write-Host "端口 5173 已占用，管理界面改用 $selectedUiPort。" -ForegroundColor Yellow
-    }
 
-    $powershell = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
-    if (-not (Test-Path -LiteralPath $powershell)) { $powershell = (Get-Command powershell.exe).Source }
-    $quotedScript = '"{0}"' -f $PSCommandPath
-    $arguments = @(
-        "-NoLogo", "-NoExit", "-ExecutionPolicy", "Bypass", "-File", $quotedScript,
-        "-Mode", "Services", "-ControlPort", "$selectedControlPort", "-UiPort", "$selectedUiPort",
-        "-DependenciesReady"
-    ) -join " "
-
-    $serviceWindow = Start-Process -FilePath $powershell -ArgumentList $arguments -WorkingDirectory $ProjectRoot -PassThru -WindowStyle Normal
-    Write-Host "已打开服务窗口，正在等待控制中心和界面就绪……" -ForegroundColor Yellow
-
-    $apiReady = Wait-ForService -Port $selectedControlPort -Path "/api/health"
-    $uiReady = Wait-ForService -Port $selectedUiPort -Path "/"
-    if (-not $apiReady -or -not $uiReady) {
-        if ($serviceWindow.HasExited) {
-            throw "服务进程已退出。请查看新打开的服务窗口中的错误信息。"
+    # 如果尚未构建管理界面静态文件，自动构建一次（单端口模式直接由 24310 托管）
+    $uiIndex = Join-Path $ProjectRoot "apps\control-center\public\index.html"
+    if (-not (Test-Path -LiteralPath $uiIndex)) {
+        Write-Step "首次启动：正在构建管理界面静态文件..."
+        $prev = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        try {
+            & pnpm --filter @dsh-ai-game-server/ui-control-center build
+            if ($LASTEXITCODE -ne 0) { throw "前端界面构建失败。" }
         }
-        throw "等待服务超时。服务窗口仍保持打开，请查看其中的错误信息。"
+        finally { $ErrorActionPreference = $prev }
     }
 
-    $url = "http://127.0.0.1:$selectedUiPort/"
+    # 自动清理 24310 上的旧服务进程，保证单端口干净重启
+    Stop-BackgroundServices
+
+    if (-not (Test-Path -LiteralPath $LogDir)) {
+        New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
+    }
+
+    $env:CONTROL_PORT = "$ControlPort"
+    $env:CONTROL_URL = "ws://127.0.0.1:$ControlPort/daemon"
+
+    Write-Step "正在后台启动单端口服务（控制中心 + 网页 + MCP + Daemon，端口 :$ControlPort）..."
+    $cmdLine = "/c pnpm serve > `"$LogFile`" 2>&1"
+    $bgProc = Start-Process -FilePath "cmd.exe" -ArgumentList $cmdLine -WorkingDirectory $ProjectRoot -WindowStyle Hidden -PassThru
+    [System.IO.File]::WriteAllText($PidFile, "$($bgProc.Id)", [System.Text.Encoding]::ASCII)
+
+    if (-not (Wait-ForControlCenter)) {
+        throw "后台服务启动超时或异常退出，请选择菜单【5】查看日志：$LogFile"
+    }
+
+    $url = "http://127.0.0.1:$ControlPort/"
     if ($WindowMode -eq "Desktop") {
         $edge = Find-EdgePath
         if ($edge) {
             Start-Process -FilePath $edge -ArgumentList @("--app=$url", "--no-first-run")
-            Write-Host "已用 Edge 应用窗口打开控制界面。" -ForegroundColor Green
+            Write-Ok "后台服务已重启就绪，并通过 Edge 独立应用窗口打开。"
         }
         else {
-            Write-Host "没有找到 Edge；改用系统默认浏览器打开当前界面。" -ForegroundColor Yellow
+            Write-Warn "未找到 Edge，已改用默认浏览器打开。"
             Start-Process -FilePath $url
         }
-        Write-Host "说明：当前是浏览器应用窗口，独立安装版桌面壳尚未集成。" -ForegroundColor DarkGray
     }
     else {
         Start-Process -FilePath $url
-        Write-Host "控制界面已在默认浏览器打开。" -ForegroundColor Green
+        Write-Ok "后台服务已重启就绪，并已在默认浏览器打开。"
     }
 
-    Write-Host "控制中心：http://127.0.0.1:$selectedControlPort" -ForegroundColor Cyan
-    Write-Host "停止服务：在新打开的服务窗口按 Ctrl+C。"
+    Write-Host ""
+    Write-Host "  【 后台常驻信息（单端口模式） 】" -ForegroundColor Green
+    Write-Divider
+    Write-Host "  【管理界面 & API】 $url" -ForegroundColor Cyan
+    Write-Host "  【MCP 端点】       http://127.0.0.1:$ControlPort/mcp" -ForegroundColor Magenta
+    Write-Host "  【后台日志】       $LogFile" -ForegroundColor DarkGray
+    Write-Host "  【提示】           关闭本菜单窗口不会停止后台服务；随时按【2】重启或【4】停止" -ForegroundColor DarkGray
+    Write-Divider
+}
+
+function Show-BackgroundLogs {
+    Write-Host ""
+    Write-Host "  【 后台服务最近日志（最后 40 行） 】" -ForegroundColor Cyan
+    Write-Divider
+    if (-not (Test-Path -LiteralPath $LogFile)) {
+        Write-Info "暂无日志文件（请先启动后台服务）。"
+        return
+    }
+    Get-Content -LiteralPath $LogFile -Tail 40 -Encoding UTF8 -ErrorAction SilentlyContinue | ForEach-Object {
+        Write-Host "  $_" -ForegroundColor Gray
+    }
+    Write-Divider
+}
+
+function Run-QualityChecks {
+    Assert-Toolchain
+    $previousPreference = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        Write-Step "1/3 运行单元测试 (pnpm test)..."
+        & pnpm test
+        if ($LASTEXITCODE -ne 0) { throw "单元测试未通过。" }
+
+        Write-Step "2/3 运行类型检查 (pnpm typecheck)..."
+        & pnpm typecheck
+        if ($LASTEXITCODE -ne 0) { throw "TypeScript 类型检查未通过。" }
+
+        Write-Step "3/3 运行生产构建 (pnpm build)..."
+        & pnpm build
+        if ($LASTEXITCODE -ne 0) { throw "生产构建失败。" }
+
+        Write-Ok "全部体检通过（test + typecheck + build）！"
+    }
+    finally {
+        $ErrorActionPreference = $previousPreference
+    }
+}
+
+function Show-DshInstallGuide {
+    Write-Host ""
+    Write-Host "  【 DSH（大肥鱼）插件安装与 MCP 接入信息 】" -ForegroundColor Magenta
+    Write-Divider
+    Write-Host "  【方式 1 · GitHub 仓库安装】" -NoNewline -ForegroundColor Cyan
+    Write-Host "（推荐，适用于本机 / 1Panel / 宝塔）" -ForegroundColor DarkGray
+    Write-Host "    $RepositoryUrl" -ForegroundColor White
+    Write-Host ""
+    Write-Host "  【方式 2 · 本地目录安装】" -NoNewline -ForegroundColor Green
+    Write-Host "（本机开发调试直接填）" -ForegroundColor DarkGray
+    Write-Host "    $DshPluginDir" -ForegroundColor White
+    Write-Host ""
+    Write-Host "  【默认 MCP 地址】 " -NoNewline -ForegroundColor Yellow
+    Write-Host "http://127.0.0.1:$ControlPort/mcp" -ForegroundColor White
+
+    $tokenPath = Join-Path $ProjectRoot "data\control.token"
+    if (Test-Path -LiteralPath $tokenPath) {
+        $token = (Get-Content -LiteralPath $tokenPath -Raw).Trim()
+        Write-Host "  【本地访问令牌】 " -NoNewline -ForegroundColor Yellow
+        Write-Host $token -ForegroundColor Green
+    }
+    else {
+        Write-Host "  【本地访问令牌】 " -NoNewline -ForegroundColor Yellow
+        Write-Host "尚未生成（首次启动控制中心后自动创建）" -ForegroundColor DarkGray
+    }
+    Write-Divider
+    Write-Host ""
 }
 
 function Test-GitRepository {
@@ -244,42 +494,45 @@ function Push-ToGitHub {
     $previousPreference = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
     try {
-    Write-Host "目标仓库：$RepositoryUrl"
-    Write-Host "脚本只会提交本项目中未被 .gitignore 排除的文件，不会强制覆盖远端。"
-    $confirm = Read-Host "继续准备本地提交并推送吗？输入 y 确认"
-    if ($confirm -notmatch "^(y|yes)$") { Write-Host "已取消推送。"; return }
+        Write-Info "目标仓库：$RepositoryUrl"
+        Write-Info "仅提交未被 .gitignore 排除的文件，绝不强制覆盖远端。"
+        Write-Host "  ? 继续提交并推送吗？(y/N): " -NoNewline -ForegroundColor Yellow
+        $confirm = Read-Host
+        if ($confirm -notmatch "^(y|yes)$") { Write-Warn "已取消推送。"; return }
 
-    Ensure-GitRepository
-    & git -C $ProjectRoot add --all
-    if ($LASTEXITCODE -ne 0) { throw "暂存项目文件失败。" }
+        Ensure-GitRepository
+        & git -C $ProjectRoot add --all
+        if ($LASTEXITCODE -ne 0) { throw "暂存项目文件失败。" }
 
-    $stagedFiles = @(& git -C $ProjectRoot diff --cached --name-only)
-    if ($stagedFiles.Count -gt 0) {
-        Write-Host "待提交文件：$($stagedFiles.Count) 个。"
-        $name = (& git -C $ProjectRoot config user.name 2>$null | Select-Object -First 1)
-        $email = (& git -C $ProjectRoot config user.email 2>$null | Select-Object -First 1)
-        if (-not $name -or -not $email) {
-            throw "Git 尚未设置提交者姓名或邮箱。请先运行 git config user.name 和 git config user.email，再重新选择推送。"
+        $stagedFiles = @(& git -C $ProjectRoot diff --cached --name-only)
+        if ($stagedFiles.Count -gt 0) {
+            Write-Info "待提交变更：$($stagedFiles.Count) 个文件"
+            $name = (& git -C $ProjectRoot config user.name 2>$null | Select-Object -First 1)
+            $email = (& git -C $ProjectRoot config user.email 2>$null | Select-Object -First 1)
+            if (-not $name -or -not $email) {
+                throw "Git 尚未设置 user.name 或 user.email，请先配置后再推送。"
+            }
+            Write-Host "  ? 提交说明（回车默认：更新 dsh-ai-game-server）: " -NoNewline -ForegroundColor Cyan
+            $message = Read-Host
+            if ([string]::IsNullOrWhiteSpace($message)) { $message = "更新 dsh-ai-game-server" }
+            & git -C $ProjectRoot commit -m $message
+            if ($LASTEXITCODE -ne 0) { throw "本地提交失败；请检查 Git 输出。" }
         }
-        $message = Read-Host "提交说明（直接回车使用：初始化 AI 游戏服务器工程）"
-        if ([string]::IsNullOrWhiteSpace($message)) { $message = "初始化 AI 游戏服务器工程" }
-        & git -C $ProjectRoot commit -m $message
-        if ($LASTEXITCODE -ne 0) { throw "本地提交失败；请检查 Git 输出。" }
-    }
-    else {
-        Write-Host "没有新的文件需要提交，将尝试推送已有提交。" -ForegroundColor DarkGray
-    }
+        else {
+            Write-Info "没有新的文件需要提交，将尝试推送已有提交。"
+        }
 
-    $branch = (& git -C $ProjectRoot branch --show-current | Select-Object -First 1).Trim()
-    if ($branch -ne "main") {
-        & git -C $ProjectRoot branch -M main
-        if ($LASTEXITCODE -ne 0) { throw "无法将当前分支整理为 main。" }
-    }
-    & git -C $ProjectRoot push -u origin main
-    if ($LASTEXITCODE -ne 0) {
-        throw "推送失败。脚本没有使用强制推送；请先检查 GitHub 登录状态和远端变更。"
-    }
-    Write-Host "推送完成：$RepositoryUrl" -ForegroundColor Green
+        $branch = (& git -C $ProjectRoot branch --show-current | Select-Object -First 1).Trim()
+        if ($branch -ne "main") {
+            & git -C $ProjectRoot branch -M main
+            if ($LASTEXITCODE -ne 0) { throw "无法将当前分支整理为 main。" }
+        }
+        Write-Step "正在推送到 origin/main..."
+        & git -C $ProjectRoot push -u origin main
+        if ($LASTEXITCODE -ne 0) {
+            throw "推送失败。脚本未使用强制推送；请检查 GitHub 登录状态或远端变更。"
+        }
+        Write-Ok "推送完成：$RepositoryUrl"
     }
     finally {
         $ErrorActionPreference = $previousPreference
@@ -291,43 +544,44 @@ function Pull-FromGitHub {
     $previousPreference = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
     try {
-    if (-not (Test-GitRepository)) {
-        Write-Host "当前工程还没有 Git 关联。为保护本地源码，不能直接把远端内容拉进来。" -ForegroundColor Yellow
-        Write-Host "这个 GitHub 仓库目前为空；先用菜单 4 推送建立关联，之后即可用菜单 5 更新。"
-        return
-    }
+        if (-not (Test-GitRepository)) {
+            Write-Warn "当前工程尚未建立 Git 关联，请先使用菜单【8】推送建立关联。"
+            return
+        }
 
-    $origin = Get-OriginUrl
-    if (-not $origin) { throw "本地 Git 仓库没有 origin 远端，请先用菜单 4 建立关联。" }
-    if ($origin.TrimEnd("/") -ne $RepositoryUrl.TrimEnd("/")) {
-        throw "当前 origin 不等于指定仓库地址；为避免拉错代码，脚本已停止。"
-    }
-    $dirtyFiles = @(& git -C $ProjectRoot status --porcelain)
-    if ($dirtyFiles.Count -gt 0) {
-        throw "本地有未提交改动。请先提交或备份改动，再执行拉取；脚本不会自动覆盖或暂存它们。"
-    }
+        $origin = Get-OriginUrl
+        if (-not $origin) { throw "本地 Git 仓库没有 origin 远端，请先用菜单【8】建立关联。" }
+        if ($origin.TrimEnd("/") -ne $RepositoryUrl.TrimEnd("/")) {
+            throw "当前 origin 不等于指定仓库地址；为避免拉错代码，脚本已停止。"
+        }
+        $dirtyFiles = @(& git -C $ProjectRoot status --porcelain)
+        if ($dirtyFiles.Count -gt 0) {
+            throw "本地有 $($dirtyFiles.Count) 个未提交改动。请先提交或备份后再拉取，脚本不会覆盖本地文件。"
+        }
 
-    $confirm = Read-Host "将从指定 GitHub 仓库快进更新当前分支。输入 y 确认"
-    if ($confirm -notmatch "^(y|yes)$") { Write-Host "已取消拉取。"; return }
+        Write-Host "  ? 从 GitHub 快进更新当前分支？(y/N): " -NoNewline -ForegroundColor Yellow
+        $confirm = Read-Host
+        if ($confirm -notmatch "^(y|yes)$") { Write-Warn "已取消拉取。"; return }
 
-    & git -C $ProjectRoot fetch origin
-    if ($LASTEXITCODE -ne 0) { throw "获取 GitHub 更新失败。" }
-    $headLines = @(& git -C $ProjectRoot ls-remote --symref origin HEAD)
-    if ($LASTEXITCODE -ne 0) { throw "读取 GitHub 默认分支失败。" }
-    $headLine = $headLines | Where-Object { $_ -match "^ref: refs/heads/([^\s]+)\s+HEAD$" } | Select-Object -First 1
-    if (-not $headLine) {
-        Write-Host "GitHub 仓库目前没有任何提交，暂无源码可拉取。请先用菜单 4 推送本地工程。" -ForegroundColor Yellow
-        return
-    }
-    $remoteBranch = [regex]::Match($headLine, "^ref: refs/heads/([^\s]+)\s+HEAD$").Groups[1].Value
-    $currentBranch = (& git -C $ProjectRoot branch --show-current | Select-Object -First 1).Trim()
-    if ($currentBranch -ne $remoteBranch) {
-        throw "当前分支是 $currentBranch，GitHub 默认分支是 $remoteBranch。请先手动切换分支；脚本不会替换当前分支。"
-    }
+        Write-Step "正在获取远端更新..."
+        & git -C $ProjectRoot fetch origin
+        if ($LASTEXITCODE -ne 0) { throw "获取 GitHub 更新失败。" }
+        $headLines = @(& git -C $ProjectRoot ls-remote --symref origin HEAD)
+        if ($LASTEXITCODE -ne 0) { throw "读取 GitHub 默认分支失败。" }
+        $headLine = $headLines | Where-Object { $_ -match "^ref: refs/heads/([^\s]+)\s+HEAD$" } | Select-Object -First 1
+        if (-not $headLine) {
+            Write-Warn "GitHub 仓库目前为空，暂无源码可拉取。"
+            return
+        }
+        $remoteBranch = [regex]::Match($headLine, "^ref: refs/heads/([^\s]+)\s+HEAD$").Groups[1].Value
+        $currentBranch = (& git -C $ProjectRoot branch --show-current | Select-Object -First 1).Trim()
+        if ($currentBranch -ne $remoteBranch) {
+            throw "当前分支是 $currentBranch，远端默认分支是 $remoteBranch，请手动切换分支后再拉取。"
+        }
 
-    & git -C $ProjectRoot pull --ff-only origin $remoteBranch
-    if ($LASTEXITCODE -ne 0) { throw "拉取没有快进完成；本地提交与远端有分叉，脚本没有覆盖任何内容。" }
-    Write-Host "GitHub 最新源码已拉取。" -ForegroundColor Green
+        & git -C $ProjectRoot pull --ff-only origin $remoteBranch
+        if ($LASTEXITCODE -ne 0) { throw "拉取无法快进完成（本地与远端存在分叉），脚本未覆盖任何文件。" }
+        Write-Ok "GitHub 最新源码已快进拉取完成。"
     }
     finally {
         $ErrorActionPreference = $previousPreference
@@ -335,63 +589,54 @@ function Pull-FromGitHub {
 }
 
 function Wait-ForContinue {
-    [void](Read-Host "按回车返回菜单")
-}
-
-if ($Mode -eq "Services") {
-    try {
-        if (-not $DependenciesReady) { Install-Dependencies }
-        if ($ControlPort -lt 1 -or $UiPort -lt 1) { throw "服务端口参数无效。" }
-        $env:CONTROL_PORT = "$ControlPort"
-        $env:CONTROL_URL = "ws://127.0.0.1:$ControlPort/daemon"
-        $env:AI_GAME_SERVER_UI_PORT = "$UiPort"
-        Write-Host "控制中心 API：http://127.0.0.1:$ControlPort"
-        Write-Host "管理界面：http://127.0.0.1:$UiPort"
-        Write-Host "按 Ctrl+C 停止所有开发服务。"
-        $previousPreference = $ErrorActionPreference
-        $ErrorActionPreference = "Continue"
-        try {
-            & pnpm dev
-            $devExitCode = $LASTEXITCODE
-        }
-        finally {
-            $ErrorActionPreference = $previousPreference
-        }
-        if ($devExitCode -ne 0) { throw "开发服务退出代码：$devExitCode" }
-    }
-    catch {
-        Write-Host "启动失败：$($_.Exception.Message)" -ForegroundColor Red
-        [void](Read-Host "按回车关闭窗口")
-        exit 1
-    }
-    exit 0
+    Write-Host ""
+    Write-Host "  按回车键返回主菜单..." -NoNewline -ForegroundColor DarkGray
+    [void](Read-Host)
 }
 
 while ($true) {
     Write-Header
-    Write-Host "1. 一键安装 / 补齐依赖"
-    Write-Host "2. 安装缺失依赖并启动开发版（打开浏览器）"
-    Write-Host "3. 启动桌面窗口（Edge 应用模式）"
-    Write-Host "4. 一键提交并推送 GitHub"
-    Write-Host "5. 拉取 GitHub 最新源码（仅快进，不覆盖本地改动）"
-    Write-Host "0. 退出"
-    Write-Host ""
-    Write-Host "桌面窗口目前使用 Edge 应用模式；独立安装版桌面客户端尚未集成。" -ForegroundColor DarkGray
 
-    $choice = Read-Host "请选择 0-5"
+    Write-SectionTitle "后台服务（单端口 $ControlPort · 网页/API/MCP/Daemon 全合一）" Cyan
+    Write-MenuItem "1" "安装 / 补齐依赖" "(按 pnpm-lock.yaml 复用缓存)" Green
+    Write-MenuItem "2" "启动 / 重启后台服务 · 浏览器打开" "(自动清理旧进程并后台常驻)" Cyan
+    Write-MenuItem "3" "启动 / 重启后台服务 · Edge 独立窗口" "(自动清理旧进程并后台常驻)" Cyan
+    Write-MenuItem "4" "停止后台服务" "(释放 $ControlPort 端口)" Yellow
+    Write-MenuItem "5" "查看后台运行日志" "(data\logs\service.log 最近 40 行)" Gray
+
+    Write-SectionTitle "体检与 DSH 插件" Magenta
+    Write-MenuItem "6" "一键代码体检" "(test + typecheck + build)" Yellow
+    Write-MenuItem "7" "查看 DSH（大肥鱼）插件安装地址与令牌" "(GitHub / 本地目录)" Magenta
+
+    Write-SectionTitle "GitHub 同步" Blue
+    Write-MenuItem "8" "一键提交并推送到 GitHub" "(不强制覆盖远端)" Blue
+    Write-MenuItem "9" "拉取 GitHub 最新源码" "(仅快进更新，保护本地改动)" Blue
+
+    Write-Host ""
+    Write-Host "    【0】" -NoNewline -ForegroundColor DarkGray
+    Write-Host " 退出控制台（后台服务保持运行）" -ForegroundColor DarkGray
+    Write-Host ""
+    Write-Host "  请输入选项 (0-9): " -NoNewline -ForegroundColor Cyan
+    $choice = (Read-Host).Trim()
+    Write-Host ""
+
     try {
         switch ($choice) {
             "1" { Install-Dependencies; Wait-ForContinue }
-            "2" { Start-Platform -WindowMode Browser; Wait-ForContinue }
-            "3" { Start-Platform -WindowMode Desktop; Wait-ForContinue }
-            "4" { Push-ToGitHub; Wait-ForContinue }
-            "5" { Pull-FromGitHub; Wait-ForContinue }
-            "0" { return }
-            default { Write-Host "请输入 0 到 5。" -ForegroundColor Yellow; Wait-ForContinue }
+            "2" { Start-PlatformBackground -WindowMode Browser; Wait-ForContinue }
+            "3" { Start-PlatformBackground -WindowMode Desktop; Wait-ForContinue }
+            "4" { Stop-BackgroundServices; Wait-ForContinue }
+            "5" { Show-BackgroundLogs; Wait-ForContinue }
+            "6" { Run-QualityChecks; Wait-ForContinue }
+            "7" { Show-DshInstallGuide; Wait-ForContinue }
+            "8" { Push-ToGitHub; Wait-ForContinue }
+            "9" { Pull-FromGitHub; Wait-ForContinue }
+            "0" { Write-Info "已退出控制台（后台服务如已启动将继续运行）。"; return }
+            default { Write-Warn "请输入 0 到 9 之间的数字。"; Wait-ForContinue }
         }
     }
     catch {
-        Write-Host "操作失败：$($_.Exception.Message)" -ForegroundColor Red
+        Write-Err "操作失败：$($_.Exception.Message)"
         Wait-ForContinue
     }
 }

@@ -2,8 +2,14 @@
   "name": "dsh-ai-game-server",
   "private": true,
   "version": "0.1.0",
-  "description": "DSH AI 游戏服务器自动化运维平台（Minecraft 多核心 + 标准 MCP 插件包）",
+  "description": "DSH（大肥鱼）原生游戏服务器自动化运维插件（Minecraft 五大类多核心 + 原生审批 + 右侧边栏控制面板）",
   "type": "module",
+  "main": "./lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json"
+  },
   "packageManager": "pnpm@11.17.0",
   "repository": {
     "type": "git",
@@ -16,20 +22,31 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-sidebar-right"
+      ]
     }
   },
   "files": [
+    "lib/index.js",
+    "lib/client.js",
     "cordis.patch.yml",
     "README.md"
   ],
   "scripts": {
     "dev": "pnpm --parallel --filter @dsh-ai-game-server/control-center --filter @dsh-ai-game-server/daemon --filter @dsh-ai-game-server/ui-control-center dev",
-    "build": "pnpm typecheck && pnpm --filter @dsh-ai-game-server/ui-control-center build",
+    "serve": "pnpm --parallel --filter @dsh-ai-game-server/control-center --filter @dsh-ai-game-server/daemon start",
+    "build:plugin": "node scripts/build-dsh-plugin.mjs",
+    "build": "pnpm typecheck && pnpm build:plugin && pnpm --filter @dsh-ai-game-server/ui-control-center build",
     "typecheck": "tsc --noEmit && pnpm --filter @dsh-ai-game-server/ui-control-center typecheck",
     "test": "vitest run"
   },
   "devDependencies": {
     "@types/node": "24.19.4",
+    "esbuild": "0.28.0",
     "tsx": "4.23.15",
     "typescript": "7.0.2",
     "vitest": "5.1.2"
