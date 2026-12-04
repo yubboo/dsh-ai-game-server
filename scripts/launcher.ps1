@@ -415,21 +415,66 @@ function Run-QualityChecks {
 
 function Build-NpmPackage {
     Assert-Toolchain
-    Write-Info "即将构建独立的 npm 插件包：dsh-ai-game-server（输出到 dist\ 目录，不会自动发布到公网）"
-    Write-Host "  ? 指定版本号（直接回车沿用 package.json 当前版本）: " -NoNewline -ForegroundColor Cyan
+    $rootPkg = Get-Content -LiteralPath (Join-Path $ProjectRoot "package.json") -Raw | ConvertFrom-Json
+    $defaultVer = "$($rootPkg.version)".Trim()
+
+    Write-Host "  【 一键打包并发布 npm 包 (dsh-ai-game-server) 】" -ForegroundColor Green
+    Write-Divider
+    Write-Host "  【包名】     dsh-ai-game-server" -ForegroundColor Cyan
+    Write-Host "  【当前版本】 $defaultVer" -ForegroundColor Gray
+    Write-Host ""
+    Write-Host "  ▸ 请输入要打包的版本号（回车默认：$defaultVer）: " -NoNewline -ForegroundColor Cyan
     $ver = (Read-Host).Trim()
+    if ([string]::IsNullOrWhiteSpace($ver)) { $ver = $defaultVer }
 
     $previousPreference = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
     try {
-        if ($ver) {
-            & pnpm pack:npm -- --version $ver
-        }
-        else {
-            & pnpm pack:npm
-        }
+        Write-Step "[1/3] 构建最新 DSH 原生插件并生成独立 npm 包 ($ver)..."
+        & pnpm pack:npm -- --version $ver
         if ($LASTEXITCODE -ne 0) { throw "创建 npm 包失败，退出代码：$LASTEXITCODE" }
-        Write-Ok "npm 包 dsh-ai-game-server 已生成至 dist\ 目录。"
+        Write-Ok "本地 npm 包已生成：dist\dsh-ai-game-server-$ver.tgz"
+
+        Write-Host ""
+        Write-Host "  ▸ 是否立即发布 dsh-ai-game-server@$ver 到 npmjs.com 公开仓库？[回车默认发布] (Y/n): " -NoNewline -ForegroundColor Yellow
+        $pubConfirm = (Read-Host).Trim()
+        if ($pubConfirm -match "^(n|no)$") {
+            Write-Info "已仅保留本地打包文件，未发布到 npmjs.com。"
+            return
+        }
+
+        $officialRegistry = "https://registry.npmjs.org/"
+        $stageDir = Join-Path $ProjectRoot "dist\npm-package"
+
+        Write-Step "[2/3] 检查 npm 官方源登录状态 ($officialRegistry)..."
+        $who = (@(& npm whoami --registry=$officialRegistry 2>$null) | Select-Object -First 1)
+        if ($LASTEXITCODE -ne 0 -or -not $who) {
+            Write-Warn "当前尚未登录 npmjs.com，正在启动 npm login（浏览器/终端完成登录后自动继续）..."
+            & npm login --registry=$officialRegistry
+            if ($LASTEXITCODE -ne 0) { throw "npm 登录失败，已中止发布。" }
+            $who = (@(& npm whoami --registry=$officialRegistry 2>$null) | Select-Object -First 1)
+        }
+        Write-Ok "已登录 npm 账号：$("$who".Trim())"
+
+        Write-Step "[3/3] 正在发布 dsh-ai-game-server@$ver 到 npmjs.com..."
+        Push-Location -LiteralPath $stageDir
+        try {
+            & npm publish --access public --registry=$officialRegistry
+            if ($LASTEXITCODE -ne 0) {
+                throw "npm publish 失败（注意：npm 不允许覆盖已存在的相同版本号，或需要 2FA 验证）。"
+            }
+        }
+        finally {
+            Pop-Location
+        }
+
+        Write-Host ""
+        Write-Host "  【 npm 发布成功 】" -ForegroundColor Green
+        Write-Divider
+        Write-Host "  【包名版本】 dsh-ai-game-server@$ver" -ForegroundColor White
+        Write-Host "  【包主页】   https://www.npmjs.com/package/dsh-ai-game-server" -ForegroundColor Cyan
+        Write-Host "  【DSH 安装】 在 DSH「添加插件」直接输入 dsh-ai-game-server 即可安装并自动检测更新！" -ForegroundColor Magenta
+        Write-Divider
     }
     finally {
         $ErrorActionPreference = $previousPreference
@@ -517,45 +562,108 @@ function Push-ToGitHub {
     $previousPreference = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
     try {
-        Write-Info "目标仓库：$RepositoryUrl"
-        Write-Info "仅提交未被 .gitignore 排除的文件，绝不强制覆盖远端。"
-        Write-Host "  ? 继续提交并推送吗？(y/N): " -NoNewline -ForegroundColor Yellow
-        $confirm = Read-Host
-        if ($confirm -notmatch "^(y|yes)$") { Write-Warn "已取消推送。"; return }
+        Write-Host "  【 GitHub 一键提交与推送 】" -ForegroundColor Blue
+        Write-Divider
+        Write-Host "  【目标仓库】 " -NoNewline -ForegroundColor DarkGray
+        Write-Host $RepositoryUrl -ForegroundColor Cyan
 
         Ensure-GitRepository
+
+        $currentBranch = (@(& git -C $ProjectRoot rev-parse --abbrev-ref HEAD 2>$null) | Select-Object -First 1)
+        $lastCommit = (@(& git -C $ProjectRoot log -1 --oneline 2>$null) | Select-Object -First 1)
+        Write-Host "  【当前分支】 " -NoNewline -ForegroundColor DarkGray
+        Write-Host ($(if ($currentBranch) { "$currentBranch".Trim() } else { "main (新仓库)" })) -ForegroundColor Magenta
+        if ($lastCommit) {
+            Write-Host "  【上次提交】 " -NoNewline -ForegroundColor DarkGray
+            Write-Host "$lastCommit".Trim() -ForegroundColor Gray
+        }
+
+        $statusLines = @(& git -C $ProjectRoot status --short 2>$null)
+        Write-Host ""
+        if ($statusLines.Count -gt 0) {
+            Write-Host "  【待同步变更（共 $($statusLines.Count) 项）】" -ForegroundColor Yellow
+            $previewCount = [Math]::Min(20, $statusLines.Count)
+            for ($i = 0; $i -lt $previewCount; $i++) {
+                $line = "$($statusLines[$i])"
+                $code = if ($line.Length -ge 2) { $line.Substring(0, 2) } else { "  " }
+                $color = if ($code -match "\?|A") { "Green" } elseif ($code -match "D") { "Red" } else { "Yellow" }
+                Write-Host "    $line" -ForegroundColor $color
+            }
+            if ($statusLines.Count -gt 20) {
+                Write-Host "    ... 其余 $($statusLines.Count - 20) 个文件已省略" -ForegroundColor DarkGray
+            }
+        }
+        else {
+            Write-Info "工作区干净，无未提交改动（将继续检查是否有待推送的本地提交）。"
+        }
+
+        Write-Divider
+        Write-Host "  【安全提示】 仅提交未被 .gitignore 排除的文件，绝不强制覆盖远端。" -ForegroundColor DarkGray
+        Write-Host ""
+        Write-Host "  ▸ 确认开始提交并推送？[回车默认确认] (Y/n): " -NoNewline -ForegroundColor Cyan
+        $confirm = (Read-Host).Trim()
+        if ($confirm -match "^(n|no)$") {
+            Write-Warn "已取消推送。"
+            return
+        }
+
+        Write-Host ""
+        Write-Step "[1/4] 暂存项目改动 (git add --all)..."
         & git -C $ProjectRoot add --all
         if ($LASTEXITCODE -ne 0) { throw "暂存项目文件失败。" }
 
         $stagedFiles = @(& git -C $ProjectRoot diff --cached --name-only)
+        $commitSummary = "(无新提交，仅推送已有提交)"
         if ($stagedFiles.Count -gt 0) {
-            Write-Info "待提交变更：$($stagedFiles.Count) 个文件"
+            Write-Ok "已暂存 $($stagedFiles.Count) 个文件："
+            & git -C $ProjectRoot diff --cached --stat | ForEach-Object { Write-Host "    $_" -ForegroundColor DarkGray }
+
             $name = (& git -C $ProjectRoot config user.name 2>$null | Select-Object -First 1)
             $email = (& git -C $ProjectRoot config user.email 2>$null | Select-Object -First 1)
             if (-not $name -or -not $email) {
                 throw "Git 尚未设置 user.name 或 user.email，请先配置后再推送。"
             }
-            Write-Host "  ? 提交说明（回车默认：更新 dsh-ai-game-server）: " -NoNewline -ForegroundColor Cyan
-            $message = Read-Host
+
+            Write-Host ""
+            Write-Host "  ▸ 请输入提交说明（回车默认：更新 dsh-ai-game-server）: " -NoNewline -ForegroundColor Cyan
+            $message = (Read-Host).Trim()
             if ([string]::IsNullOrWhiteSpace($message)) { $message = "更新 dsh-ai-game-server" }
+            $commitSummary = $message
+
+            Write-Step "[2/4] 正在创建本地提交 (git commit)..."
             & git -C $ProjectRoot commit -m $message
             if ($LASTEXITCODE -ne 0) { throw "本地提交失败；请检查 Git 输出。" }
+            Write-Ok "本地提交创建成功。"
         }
         else {
-            Write-Info "没有新的文件需要提交，将尝试推送已有提交。"
+            Write-Info "[2/4] 没有新的文件需要提交，跳过 commit。"
         }
 
+        Write-Step "[3/4] 核对分支名为 main..."
         $branch = (& git -C $ProjectRoot branch --show-current | Select-Object -First 1).Trim()
         if ($branch -ne "main") {
             & git -C $ProjectRoot branch -M main
             if ($LASTEXITCODE -ne 0) { throw "无法将当前分支整理为 main。" }
+            Write-Info "已将当前分支重命名为 main。"
         }
-        Write-Step "正在推送到 origin/main..."
+        else {
+            Write-Ok "当前分支已为 main。"
+        }
+
+        Write-Step "[4/4] 正在推送到 origin/main (git push -u origin main)..."
         & git -C $ProjectRoot push -u origin main
         if ($LASTEXITCODE -ne 0) {
             throw "推送失败。脚本未使用强制推送；请检查 GitHub 登录状态或远端变更。"
         }
-        Write-Ok "推送完成：$RepositoryUrl"
+
+        $newHash = (@(& git -C $ProjectRoot rev-parse --short HEAD 2>$null) | Select-Object -First 1)
+        Write-Host ""
+        Write-Host "  【 推送成功 】" -ForegroundColor Green
+        Write-Divider
+        Write-Host "  【远程仓库】 $RepositoryUrl" -ForegroundColor Cyan
+        Write-Host "  【推送分支】 main" -ForegroundColor Magenta
+        Write-Host "  【最新提交】 $newHash · $commitSummary" -ForegroundColor White
+        Write-Divider
     }
     finally {
         $ErrorActionPreference = $previousPreference
@@ -567,13 +675,15 @@ function Pull-FromGitHub {
     $previousPreference = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
     try {
+        Write-Host "  【 GitHub 拉取最新源码（仅快进） 】" -ForegroundColor Blue
+        Write-Divider
         if (-not (Test-GitRepository)) {
-            Write-Warn "当前工程尚未建立 Git 关联，请先使用菜单【8】推送建立关联。"
+            Write-Warn "当前工程尚未建立 Git 关联，请先使用菜单【9】推送建立关联。"
             return
         }
 
         $origin = Get-OriginUrl
-        if (-not $origin) { throw "本地 Git 仓库没有 origin 远端，请先用菜单【8】建立关联。" }
+        if (-not $origin) { throw "本地 Git 仓库没有 origin 远端，请先用菜单【9】建立关联。" }
         if ($origin.TrimEnd("/") -ne $RepositoryUrl.TrimEnd("/")) {
             throw "当前 origin 不等于指定仓库地址；为避免拉错代码，脚本已停止。"
         }
@@ -582,13 +692,17 @@ function Pull-FromGitHub {
             throw "本地有 $($dirtyFiles.Count) 个未提交改动。请先提交或备份后再拉取，脚本不会覆盖本地文件。"
         }
 
-        Write-Host "  ? 从 GitHub 快进更新当前分支？(y/N): " -NoNewline -ForegroundColor Yellow
-        $confirm = Read-Host
-        if ($confirm -notmatch "^(y|yes)$") { Write-Warn "已取消拉取。"; return }
+        Write-Host "  【目标仓库】 " -NoNewline -ForegroundColor DarkGray
+        Write-Host $RepositoryUrl -ForegroundColor Cyan
+        Write-Host "  ▸ 确认从 GitHub 快进更新当前分支？[回车默认确认] (Y/n): " -NoNewline -ForegroundColor Cyan
+        $confirm = (Read-Host).Trim()
+        if ($confirm -match "^(n|no)$") { Write-Warn "已取消拉取。"; return }
 
-        Write-Step "正在获取远端更新..."
+        Write-Step "[1/3] 正在获取远端更新 (git fetch origin)..."
         & git -C $ProjectRoot fetch origin
         if ($LASTEXITCODE -ne 0) { throw "获取 GitHub 更新失败。" }
+
+        Write-Step "[2/3] 核对默认分支..."
         $headLines = @(& git -C $ProjectRoot ls-remote --symref origin HEAD)
         if ($LASTEXITCODE -ne 0) { throw "读取 GitHub 默认分支失败。" }
         $headLine = $headLines | Where-Object { $_ -match "^ref: refs/heads/([^\s]+)\s+HEAD$" } | Select-Object -First 1
@@ -602,6 +716,7 @@ function Pull-FromGitHub {
             throw "当前分支是 $currentBranch，远端默认分支是 $remoteBranch，请手动切换分支后再拉取。"
         }
 
+        Write-Step "[3/3] 正在快进合并 (git pull --ff-only origin $remoteBranch)..."
         & git -C $ProjectRoot pull --ff-only origin $remoteBranch
         if ($LASTEXITCODE -ne 0) { throw "拉取无法快进完成（本地与远端存在分叉），脚本未覆盖任何文件。" }
         Write-Ok "GitHub 最新源码已快进拉取完成。"
@@ -630,7 +745,7 @@ while ($true) {
     Write-SectionTitle "体检、打包与 DSH 插件" Magenta
     Write-MenuItem "6" "一键代码体检" "(test + typecheck + build)" Yellow
     Write-MenuItem "7" "查看 DSH（大肥鱼）插件安装地址与令牌" "(GitHub / 本地目录)" Magenta
-    Write-MenuItem "8" "一键创建 npm 包 (dsh-ai-game-server)" "(生成 dist\*.tgz 与独立发布目录)" Green
+    Write-MenuItem "8" "一键打包并发布 npm 包 (dsh-ai-game-server)" "(打包 dist\*.tgz 并发布到 npmjs.com)" Green
 
     Write-SectionTitle "GitHub 同步" Blue
     Write-MenuItem "9" "一键提交并推送到 GitHub" "(不强制覆盖远端)" Blue
