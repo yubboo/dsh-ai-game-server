@@ -67,11 +67,34 @@ function usePluginUpdateStatus() {
     setChecking(true);
     try {
       const res = await fetch(`/api/dsh-game-server/update-check${force ? "?force=1" : ""}`);
-      if (!res.ok) return;
+      if (!res.ok) {
+        setStatus({
+          currentVersion: "unknown",
+          latestVersion: null,
+          updateAvailable: false,
+          checkedAt: new Date().toISOString(),
+          source: "error",
+          repoUrl: "https://github.com/yubboo/dsh-ai-game-server",
+          releaseUrl: "https://github.com/yubboo/dsh-ai-game-server",
+          installSpec: "https://github.com/yubboo/dsh-ai-game-server",
+          error: `更新检查接口返回 HTTP ${res.status}`,
+        });
+        return;
+      }
       const data = (await res.json()) as UpdateStatus;
       setStatus(data);
-    } catch {
-      // Ignore offline/network errors silently in background badge
+    } catch (err) {
+      setStatus({
+        currentVersion: "unknown",
+        latestVersion: null,
+        updateAvailable: false,
+        checkedAt: new Date().toISOString(),
+        source: "error",
+        repoUrl: "https://github.com/yubboo/dsh-ai-game-server",
+        releaseUrl: "https://github.com/yubboo/dsh-ai-game-server",
+        installSpec: "https://github.com/yubboo/dsh-ai-game-server",
+        error: err instanceof Error ? err.message : String(err),
+      });
     } finally {
       setChecking(false);
     }

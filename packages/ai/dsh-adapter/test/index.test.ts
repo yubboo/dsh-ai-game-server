@@ -66,17 +66,29 @@ describe("dsh native plugin & bundle", () => {
     expect(relStatus.latestVersion).toBe("0.2.0");
     expect(relStatus.source).toBe("github-release");
 
+    const seenUrls: string[] = [];
     const checkerFromMain = new GitHubUpdateChecker({
-      currentVersion: "0.1.0",
+      currentVersion: "0.0.2",
       fetcher: async (url) => {
-        if (String(url).includes("/releases/latest")) return new Response("not found", { status: 404 });
-        return new Response(JSON.stringify({ version: "0.1.1" }), { status: 200 });
+        const s = String(url);
+        seenUrls.push(s);
+        if (s.includes("/releases/latest")) return new Response("not found", { status: 404 });
+        if (s.includes("/commits/main")) {
+          return new Response(
+            JSON.stringify({ sha: "28b2899abcdef1234567890", commit: { message: "release: v0.0.3" } }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ version: "0.0.3" }), { status: 200 });
       },
     });
     const mainStatus = await checkerFromMain.check(true);
     expect(mainStatus.updateAvailable).toBe(true);
-    expect(mainStatus.latestVersion).toBe("0.1.1");
+    expect(mainStatus.latestVersion).toBe("0.0.3");
+    expect(mainStatus.latestCommit).toBe("28b2899");
+    expect(mainStatus.latestCommitMessage).toBe("release: v0.0.3");
     expect(mainStatus.source).toBe("github-main");
+    expect(seenUrls.some((u) => u.includes("ref=28b2899abcdef1234567890"))).toBe(true);
   });
 
   it("loads built lib/index.js, registers 10 native tools, enforces EULA & DSH approval, and mounts webServer route", async () => {
@@ -86,7 +98,7 @@ describe("dsh native plugin & bundle", () => {
       apply: (ctx: unknown, config?: unknown) => void;
     };
     expect(mod.name).toBe("dsh-ai-game-server");
-    expect(mod.inject).toEqual(["tools"]);
+    expect(mod.inject).toEqual(["tools", "webServer"]);
 
     const registeredTools: Array<{ name: string; execute: (args: unknown) => Promise<unknown> }> = [];
     const registeredRoutes: Array<{ kind: string; path: string }> = [];

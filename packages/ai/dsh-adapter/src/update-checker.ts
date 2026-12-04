@@ -79,20 +79,27 @@ export class GitHubUpdateChecker {
     const currentVersion = normalizeVersion(this.options.currentVersion);
     const checkedAt = new Date().toISOString();
 
-    // 1. Prefer official GitHub Release tag if available.
-    try {
-      const relRes = await this.fetcher(
-        `https://api.github.com/repos/${this.owner}/${this.repo}/releases/latest`,
-        {
-          headers: {
-            "User-Agent": USER_AGENT,
-            Accept: "application/vnd.github+json",
-          },
-          signal: AbortSignal.timeout(8_000),
+    // 1. Run official GitHub Release check & latest branch commit check in parallel to reduce latency.
+    const [relOutcome, commitOutcome] = await Promise.allSettled([
+      this.fetcher(`https://api.github.com/repos/${this.owner}/${this.repo}/releases/latest`, {
+        headers: {
+          "User-Agent": USER_AGENT,
+          Accept: "application/vnd.github+json",
         },
-      );
-      if (relRes.ok) {
-        const rel = (await relRes.json()) as {
+        signal: AbortSignal.timeout(6_000),
+      }),
+      this.fetcher(`https://api.github.com/repos/${this.owner}/${this.repo}/commits/${this.branch}`, {
+        headers: {
+          "User-Agent": USER_AGENT,
+          Accept: "application/vnd.github+json",
+        },
+        signal: AbortSignal.timeout(6_000),
+      }),
+    ]);
+
+    if (relOutcome.status === "fulfilled" && relOutcome.value.ok) {
+      try {
+        const rel = (await relOutcome.value.json()) as {
           tag_name?: string;
           html_url?: string;
           body?: string;
@@ -113,47 +120,67 @@ export class GitHubUpdateChecker {
           this.cached = { status, expiresAt: now + this.cacheTtlMs };
           return status;
         }
+      } catch {
+        // Fall through to branch package.json check.
       }
-    } catch {
-      // Fall through to raw package.json check on default branch.
     }
 
-    // 2. Fallback to package.json on default branch (works even before first GitHub Release).
-    try {
-      const bust = force ? `?t=${now}` : "";
-      const pkgRes = await this.fetcher(
-        `https://raw.githubusercontent.com/${this.owner}/${this.repo}/${this.branch}/package.json${bust}`,
-        {
-          headers: { "User-Agent": USER_AGENT, Accept: "application/json", "Cache-Control": "no-cache" },
-          signal: AbortSignal.timeout(8_000),
-        },
-      );
-      if (pkgRes.ok) {
-        const pkg = (await pkgRes.json()) as { version?: string };
-        if (pkg.version) {
-          const latestVersion = normalizeVersion(pkg.version);
-          let latestCommit: string | undefined;
-          let latestCommitMessage: string | undefined;
-          try {
-            const commitRes = await this.fetcher(
-              `https://api.github.com/repos/${this.owner}/${this.repo}/commits/${this.branch}`,
-              {
-                headers: { "User-Agent": USER_AGENT, Accept: "application/vnd.github+json" },
-                signal: AbortSignal.timeout(5_000),
-              },
-            );
-            if (commitRes.ok) {
-              const commitData = (await commitRes.json()) as {
-                sha?: string;
-                commit?: { message?: string };
-              };
-              if (commitData.sha) latestCommit = commitData.sha.slice(0, 7);
-              const firstLine = commitData.commit?.message?.split(/\r?\n/, 1)[0]?.trim();
-              if (firstLine) latestCommitMessage = firstLine.slice(0, 80);
-            }
-          } catch {
-            // Optional commit metadata; ignore if rate-limited or offline.
-          }
+    let fullSha: string | undefined;
+    let latestCommit: string | undefined;
+    let latestCommitMessage: string | undefined;
+    if (commitOutcome.status === "fulfilled" && commitOutcome.value.ok) {
+      try {
+        const commitData = (await commitOutcome.value.json()) as {
+          sha?: string;
+          commit?: { message?: string };
+        };
+        if (commitData.sha) {
+          fullSha = commitData.sha;
+          latestCommit = commitData.sha.slice(0, 7);
+        }
+        const firstLine = commitData.commit?.message?.split(/\r?\n/, 1)[0]?.trim();
+        if (firstLine) latestCommitMessage = firstLine.slice(0, 80);
+      } catch {
+        // Optional commit metadata; fall back to branch ref.
+      }
+    }
+
+    // 2. Fetch package.json pinned to the exact latest commit SHA (avoids 5-minute raw.githubusercontent.com CDN lag).
+    const ref = fullSha ?? this.branch;
+    const candidateUrls: Array<{ url: string; accept: string }> = [
+      {
+        url: `https://api.github.com/repos/${this.owner}/${this.repo}/contents/package.json?ref=${encodeURIComponent(ref)}`,
+        accept: "application/vnd.github.raw+json",
+      },
+      {
+        url: `https://raw.githubusercontent.com/${this.owner}/${this.repo}/${encodeURIComponent(ref)}/package.json${force && !fullSha ? `?t=${now}` : ""}`,
+        accept: "application/json",
+      },
+    ];
+
+    let lastError = "无法获取 GitHub package.json";
+    for (const candidate of candidateUrls) {
+      try {
+        const pkgRes = await this.fetcher(candidate.url, {
+          headers: {
+            "User-Agent": USER_AGENT,
+            Accept: candidate.accept,
+            "Cache-Control": "no-cache",
+          },
+          signal: AbortSignal.timeout(6_000),
+        });
+        if (!pkgRes.ok) {
+          lastError = `GitHub 返回 HTTP ${pkgRes.status}`;
+          continue;
+        }
+        const pkg = (await pkgRes.json()) as { version?: string; content?: string; encoding?: string };
+        let version = pkg.version;
+        if (!version && pkg.content && pkg.encoding === "base64") {
+          const decoded = JSON.parse(Buffer.from(pkg.content, "base64").toString("utf8")) as { version?: string };
+          version = decoded.version;
+        }
+        if (version) {
+          const latestVersion = normalizeVersion(version);
           const status: PluginUpdateStatus = {
             currentVersion,
             latestVersion,
@@ -169,20 +196,21 @@ export class GitHubUpdateChecker {
           this.cached = { status, expiresAt: now + this.cacheTtlMs };
           return status;
         }
+      } catch (error) {
+        lastError = error instanceof Error ? error.message : String(error);
       }
-      throw new Error(`GitHub 返回 HTTP ${pkgRes.status}`);
-    } catch (error) {
-      return {
-        currentVersion,
-        latestVersion: null,
-        updateAvailable: false,
-        checkedAt,
-        source: "error",
-        repoUrl,
-        releaseUrl: repoUrl,
-        installSpec,
-        error: error instanceof Error ? error.message : String(error),
-      };
     }
+
+    return {
+      currentVersion,
+      latestVersion: null,
+      updateAvailable: false,
+      checkedAt,
+      source: "error",
+      repoUrl,
+      releaseUrl: repoUrl,
+      installSpec,
+      error: lastError,
+    };
   }
 }

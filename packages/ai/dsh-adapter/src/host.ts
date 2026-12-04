@@ -59,7 +59,7 @@ export interface DshGameServerConfig {
 }
 
 export const name = "dsh-ai-game-server";
-export const inject = ["tools"];
+export const inject = ["tools", "webServer"];
 
 const MUTATING_TOOLS = new Set([
   "minecraft_instance_create",
@@ -445,10 +445,10 @@ export function apply(ctx: DshContext, config: DshGameServerConfig = {}): void {
     );
   };
 
-  if (ctx.inject) {
-    ctx.inject(["webServer"], mountWebRoutes);
-  } else if (ctx.webServer) {
+  if (ctx.webServer) {
     mountWebRoutes(ctx);
+  } else if (ctx.inject) {
+    ctx.inject(["webServer"], mountWebRoutes);
   }
 }
 
