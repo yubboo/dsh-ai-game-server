@@ -82,9 +82,11 @@ describe("dsh native plugin & bundle", () => {
   it("loads built lib/index.js, registers 10 native tools, enforces EULA & DSH approval, and mounts webServer route", async () => {
     const mod = (await import(pathToFileURL(resolve(repoRoot, "lib/index.js")).href)) as {
       name: string;
+      inject: string[];
       apply: (ctx: unknown, config?: unknown) => void;
     };
     expect(mod.name).toBe("dsh-ai-game-server");
+    expect(mod.inject).toEqual(["tools"]);
 
     const registeredTools: Array<{ name: string; execute: (args: unknown) => Promise<unknown> }> = [];
     const registeredRoutes: Array<{ kind: string; path: string }> = [];

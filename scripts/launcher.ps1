@@ -537,6 +537,11 @@ function Get-OriginUrl {
     return ($result | Select-Object -First 1).Trim()
 }
 
+function Normalize-RepoUrl {
+    param([string]$Url)
+    return ($Url.Trim().TrimEnd("/") -replace "\.git$", "").ToLowerInvariant()
+}
+
 function Ensure-GitRepository {
     if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
         throw "未找到 Git。请先安装 Git 后重试。"
@@ -551,7 +556,7 @@ function Ensure-GitRepository {
         & git -C $ProjectRoot remote add origin $RepositoryUrl
         if ($LASTEXITCODE -ne 0) { throw "添加 GitHub 仓库地址失败。" }
     }
-    elseif ($origin.TrimEnd("/") -ne $RepositoryUrl.TrimEnd("/")) {
+    elseif ((Normalize-RepoUrl $origin) -ne (Normalize-RepoUrl $RepositoryUrl)) {
         throw "当前 origin 指向 $origin。为避免推送到错误仓库，本脚本已停止。"
     }
 }
@@ -684,7 +689,7 @@ function Pull-FromGitHub {
 
         $origin = Get-OriginUrl
         if (-not $origin) { throw "本地 Git 仓库没有 origin 远端，请先用菜单【9】建立关联。" }
-        if ($origin.TrimEnd("/") -ne $RepositoryUrl.TrimEnd("/")) {
+        if ((Normalize-RepoUrl $origin) -ne (Normalize-RepoUrl $RepositoryUrl)) {
             throw "当前 origin 不等于指定仓库地址；为避免拉错代码，脚本已停止。"
         }
         $dirtyFiles = @(& git -C $ProjectRoot status --porcelain)

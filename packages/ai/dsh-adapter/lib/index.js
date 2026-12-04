@@ -1,3 +1,4 @@
+import { createRequire as __createRequire } from "node:module"; const require = __createRequire(import.meta.url);
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -27360,10 +27361,7 @@ var GitHubUpdateChecker = class {
 // packages/ai/dsh-adapter/src/host.ts
 var PLUGIN_VERSION = "0.1.0";
 var name = "dsh-ai-game-server";
-var inject = {
-  required: ["tools"],
-  optional: ["webServer", "homePaths"]
-};
+var inject = ["tools"];
 var MUTATING_TOOLS = /* @__PURE__ */ new Set([
   "minecraft_instance_create",
   "minecraft_instance_start",
@@ -27409,7 +27407,7 @@ var createInstanceSchema = external_exports.object({
   eulaAccepted: external_exports.literal(true)
 }).refine((v) => v.minRamMb <= v.maxRamMb, { message: "\u6700\u5C0F\u5185\u5B58\u4E0D\u80FD\u9AD8\u4E8E\u6700\u5927\u5185\u5B58" });
 function apply(ctx, config2 = {}) {
-  const defaultBase = ctx.homePaths?.home ? join3(ctx.homePaths.home, "game-servers") : join3(homedir(), ".dsh", "game-servers");
+  const defaultBase = join3(homedir(), ".dsh", "game-servers");
   const instancesDir = config2.instancesDir?.trim() || process.env.DSH_GAME_INSTANCES_DIR || defaultBase;
   const recentLogs = [];
   const updateChecker = new GitHubUpdateChecker({ currentVersion: PLUGIN_VERSION });
@@ -27726,10 +27724,10 @@ function apply(ctx, config2 = {}) {
       "dsh-ai-game-server:web-routes"
     );
   };
-  if (ctx.webServer) {
-    mountWebRoutes(ctx);
-  } else if (ctx.inject) {
+  if (ctx.inject) {
     ctx.inject(["webServer"], mountWebRoutes);
+  } else if (ctx.webServer) {
+    mountWebRoutes(ctx);
   }
 }
 var host_default = { name, inject, apply };

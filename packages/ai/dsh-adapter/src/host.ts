@@ -58,10 +58,7 @@ export interface DshGameServerConfig {
 }
 
 export const name = "dsh-ai-game-server";
-export const inject = {
-  required: ["tools"],
-  optional: ["webServer", "homePaths"],
-};
+export const inject = ["tools"];
 
 const MUTATING_TOOLS = new Set([
   "minecraft_instance_create",
@@ -116,9 +113,7 @@ const createInstanceSchema = z
   .refine((v) => v.minRamMb <= v.maxRamMb, { message: "最小内存不能高于最大内存" });
 
 export function apply(ctx: DshContext, config: DshGameServerConfig = {}): void {
-  const defaultBase = ctx.homePaths?.home
-    ? join(ctx.homePaths.home, "game-servers")
-    : join(homedir(), ".dsh", "game-servers");
+  const defaultBase = join(homedir(), ".dsh", "game-servers");
   const instancesDir = config.instancesDir?.trim() || process.env.DSH_GAME_INSTANCES_DIR || defaultBase;
 
   const recentLogs: Array<{ at: string; instanceId: string; level: string; line: string }> = [];
@@ -449,10 +444,10 @@ export function apply(ctx: DshContext, config: DshGameServerConfig = {}): void {
     );
   };
 
-  if (ctx.webServer) {
-    mountWebRoutes(ctx);
-  } else if (ctx.inject) {
+  if (ctx.inject) {
     ctx.inject(["webServer"], mountWebRoutes);
+  } else if (ctx.webServer) {
+    mountWebRoutes(ctx);
   }
 }
 

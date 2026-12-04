@@ -17,6 +17,9 @@ async function buildHost(outFile: string): Promise<void> {
     format: "esm",
     target: "node24",
     external: ["node:*"],
+    banner: {
+      js: 'import { createRequire as __createRequire } from "node:module"; const require = __createRequire(import.meta.url);',
+    },
     sourcemap: false,
     minify: false,
   });
