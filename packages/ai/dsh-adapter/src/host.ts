@@ -34,6 +34,14 @@ type DshPreToolDecision =
   | { kind: "deny"; reason: string }
   | { kind: "ask"; reason?: string; displayReason?: { en: string; zh?: string; [k: string]: string | undefined } };
 
+interface DshPluginManager {
+  updateBundle?: (
+    name: string,
+    version: string,
+    options?: { spec?: string },
+  ) => Promise<unknown>;
+}
+
 interface DshContext {
   tools?: {
     register: (definition: DshToolDefinition) => () => void;
@@ -45,6 +53,7 @@ interface DshContext {
       handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>;
     }) => () => void;
   };
+  pluginManager?: DshPluginManager;
   homePaths?: {
     home?: string;
     data?: string;
@@ -119,6 +128,15 @@ export function apply(ctx: DshContext, config: DshGameServerConfig = {}): void {
 
   const recentLogs: Array<{ at: string; instanceId: string; level: string; line: string }> = [];
   const updateChecker = new GitHubUpdateChecker({ currentVersion: PLUGIN_VERSION });
+  let pluginManagerRef: DshPluginManager | undefined = ctx.pluginManager;
+  if (!pluginManagerRef && ctx.inject) {
+    ctx.inject(["pluginManager"], (scopedCtx) => {
+      pluginManagerRef = scopedCtx.pluginManager;
+      scopedCtx.effect(() => () => {
+        pluginManagerRef = undefined;
+      });
+    });
+  }
   const runtime = new MinecraftRuntime(instancesDir, {
     onLog: (instanceId, line, level) => {
       recentLogs.push({ at: new Date().toISOString(), instanceId, level, line });
@@ -398,7 +416,30 @@ export function apply(ctx: DshContext, config: DshGameServerConfig = {}): void {
               }
               if (req.method === "GET" && subPath === "/update-check") {
                 const force = url.searchParams.get("force") === "1" || url.searchParams.get("force") === "true";
-                sendJson(res, 200, await updateChecker.check(force));
+                const status = await updateChecker.check(force);
+                sendJson(res, 200, {
+                  ...status,
+                  canSelfUpdate: typeof pluginManagerRef?.updateBundle === "function",
+                });
+                return;
+              }
+              if (req.method === "POST" && subPath === "/self-update") {
+                if (typeof pluginManagerRef?.updateBundle !== "function") {
+                  sendJson(res, 501, {
+                    ok: false,
+                    error: "当前 DSH 环境未暴露 pluginManager.updateBundle，请点击右上角「卸载」后重新安装。",
+                  });
+                  return;
+                }
+                const status = await updateChecker.check(true);
+                if (!status.latestVersion) {
+                  sendJson(res, 400, { ok: false, error: status.error ?? "未检测到可用版本号" });
+                  return;
+                }
+                const result = await pluginManagerRef.updateBundle(name, status.latestVersion, {
+                  spec: "github:yubboo/dsh-ai-game-server",
+                });
+                sendJson(res, 200, { ok: true, targetVersion: status.latestVersion, result });
                 return;
               }
               if (req.method === "POST" && subPath === "/env-check") {

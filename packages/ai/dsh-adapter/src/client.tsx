@@ -31,6 +31,7 @@ interface UpdateStatus {
   latestVersion: string | null;
   latestCommit?: string;
   latestCommitMessage?: string;
+  canSelfUpdate?: boolean;
   updateAvailable: boolean;
   checkedAt: string;
   source: "github-release" | "github-main" | "error";
@@ -62,6 +63,8 @@ function isOwnBundleSubject(subject: unknown): boolean {
 function usePluginUpdateStatus() {
   const [status, setStatus] = useState<UpdateStatus | null>(null);
   const [checking, setChecking] = useState(false);
+  const [updating, setUpdating] = useState(false);
+  const [updateMsg, setUpdateMsg] = useState("");
 
   const check = useCallback(async (force = false) => {
     setChecking(true);
@@ -100,11 +103,29 @@ function usePluginUpdateStatus() {
     }
   }, []);
 
+  const triggerUpdate = useCallback(async () => {
+    setUpdating(true);
+    setUpdateMsg("");
+    try {
+      const res = await fetch("/api/dsh-game-server/self-update", { method: "POST" });
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; targetVersion?: string; error?: string };
+      if (!res.ok || !data.ok) {
+        setUpdateMsg(`更新失败：${data.error ?? `HTTP ${res.status}`}`);
+        return;
+      }
+      setUpdateMsg(`✔ 已触发更新到 v${data.targetVersion ?? ""}，若界面未自动重载请刷新或重启 DSH。`);
+    } catch (err) {
+      setUpdateMsg(`更新失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setUpdating(false);
+    }
+  }, []);
+
   useEffect(() => {
     void check(false);
   }, [check]);
 
-  return { status, checking, check };
+  return { status, checking, updating, updateMsg, check, triggerUpdate };
 }
 
 const CATEGORY_ZH: Record<string, string> = {
@@ -486,9 +507,28 @@ function PluginDetailUpdateBadge({ subject }: { subject?: unknown }) {
   );
 }
 
+function PluginDetailUpdateAction({ subject }: { subject?: unknown }) {
+  ensurePanelCss();
+  const { status, updating, triggerUpdate } = usePluginUpdateStatus();
+  if (!isOwnBundleSubject(subject) || !status?.updateAvailable || !status.latestVersion || !status.canSelfUpdate) {
+    return null;
+  }
+  return (
+    <button
+      type="button"
+      className="dgs-btn primary"
+      disabled={updating}
+      onClick={() => void triggerUpdate()}
+      style={{ marginRight: 8 }}
+    >
+      {updating ? "更新中..." : `更新到 v${status.latestVersion}`}
+    </button>
+  );
+}
+
 function PluginDetailVersionSection({ subject }: { subject?: unknown }) {
   ensurePanelCss();
-  const { status, checking, check } = usePluginUpdateStatus();
+  const { status, checking, updating, updateMsg, check, triggerUpdate } = usePluginUpdateStatus();
   const [copied, setCopied] = useState(false);
 
   if (!isOwnBundleSubject(subject)) return null;
@@ -531,6 +571,16 @@ function PluginDetailVersionSection({ subject }: { subject?: unknown }) {
                 </div>
               </div>
               <div className="dgs-row">
+                {status.canSelfUpdate ? (
+                  <button
+                    type="button"
+                    className="dgs-btn primary"
+                    disabled={updating}
+                    onClick={() => void triggerUpdate()}
+                  >
+                    {updating ? "更新中..." : `一键更新到 v${status.latestVersion}`}
+                  </button>
+                ) : null}
                 <button type="button" className="dgs-btn" onClick={() => void copyInstallUrl()}>
                   {copied ? "已复制地址" : "复制安装地址"}
                 </button>
@@ -539,8 +589,11 @@ function PluginDetailVersionSection({ subject }: { subject?: unknown }) {
                 </a>
               </div>
             </div>
+            {updateMsg ? <div className="dgs-muted" style={{ color: updateMsg.startsWith("✔") ? "#22c55e" : "#f59e0b" }}>{updateMsg}</div> : null}
             <div className="dgs-muted">
-              更新方式：点击右上角「卸载」后，在「添加插件」中粘贴 {status.installSpec} 即可升级到最新版本。
+              {status.canSelfUpdate
+                ? "点击「一键更新」将通过 DSH pluginManager 自动拉取 GitHub 最新版本；如遇异常也可卸载后粘贴仓库地址重装。"
+                : `更新方式：点击右上角「卸载」后，在「添加插件」中粘贴 ${status.installSpec} 即可升级到最新版本。`}
             </div>
           </div>
         ) : (
@@ -646,6 +699,20 @@ export function apply(ctx: ClientContext): void {
         ),
       ),
     "dsh-ai-game-server:detail-badge",
+  );
+
+  ctx.effect(
+    () =>
+      ctx.slots.inject("plugins.detail.actions", () =>
+        ctx.slots.register(
+          {
+            name: "plugins.detail.actions",
+            id: "dsh-ai-game-server-update-action",
+          },
+          PluginDetailUpdateAction,
+        ),
+      ),
+    "dsh-ai-game-server:detail-actions",
   );
 
   ctx.effect(
