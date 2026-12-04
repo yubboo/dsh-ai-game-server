@@ -36,11 +36,7 @@ importers:
         specifier: workspace:*
         version: link:../../packages/games/minecraft
 
-  packages/ai/dsh-adapter:
-    dependencies:
-      '@dsh-ai-game-server/contracts-core':
-        specifier: workspace:*
-        version: link:../../contracts/core
+  packages/ai/dsh-adapter: {}
 
   packages/contracts/core:
     dependencies:

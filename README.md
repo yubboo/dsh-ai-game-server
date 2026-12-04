@@ -27,7 +27,14 @@ pnpm dev
 
 ## 接入外部官方 DSH（本机 / 1Panel / 宝塔）
 
-在控制中心界面或通过 `GET /api/mcp/config` 获取 MCP 地址、Bearer Token 和生成的安全 `cordis.patch.yml`，将其挂载到你的官方 DSH Profile 即可让大肥鱼直接调用本机/多节点游戏工具。
+打开官方 DSH 的 **「插件管理 → 添加插件」** 弹窗（支持以下两种安装方式，暂未发布 npm 包）：
+
+1. **GitHub 仓库地址安装**（将代码推送到 GitHub 后即可直接填写）：
+   `https://github.com/yubboo/dsh-ai-game-server`
+2. **本地目录路径安装**（本机开发可直接填写）：
+   `E:\ai-game-server\packages\ai\dsh-adapter` 或仓库根目录 `E:\ai-game-server`
+
+安装后在 DSH 环境中配置 `GAME_CONTROL_TOKEN`（控制中心启动时打印，保存在 `data/control.token`）以及可选的 `DSH_GAME_MCP_URL`（默认 `http://127.0.0.1:4310/mcp`），或在控制中心界面复制生成的 `cordis.patch.yml` 覆盖配置。
 
 ## 目录结构
 

@@ -2,9 +2,26 @@
   "name": "dsh-ai-game-server",
   "private": true,
   "version": "0.1.0",
+  "description": "DSH AI 游戏服务器自动化运维平台（Minecraft 多核心 + 标准 MCP 插件包）",
   "type": "module",
   "packageManager": "pnpm@11.17.0",
-  "engines": { "node": ">=24.9.0" },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/yubboo/dsh-ai-game-server.git"
+  },
+  "engines": {
+    "node": ">=24.9.0",
+    "dsh": ">=0.2.0-rc.0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "files": [
+    "cordis.patch.yml",
+    "README.md"
+  ],
   "scripts": {
     "dev": "pnpm --parallel --filter @dsh-ai-game-server/control-center --filter @dsh-ai-game-server/daemon --filter @dsh-ai-game-server/ui-control-center dev",
     "build": "pnpm typecheck && pnpm --filter @dsh-ai-game-server/ui-control-center build",

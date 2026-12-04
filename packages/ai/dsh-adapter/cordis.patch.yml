@@ -6,7 +6,7 @@
         transport: streamable-http
         url: !!js 'process.env.DSH_GAME_MCP_URL || "http://127.0.0.1:4310/mcp"'
         headers:
-          Authorization: !!js '"Bearer " + process.env.GAME_CONTROL_TOKEN'
+          Authorization: !!js '"Bearer " + (process.env.GAME_CONTROL_TOKEN || "")'
         failOnStartupError: false
         startupTimeoutMs: 15000
         toolCallTimeoutMs: 300000
