@@ -2,6 +2,7 @@ export interface PluginUpdateStatus {
   currentVersion: string;
   latestVersion: string | null;
   latestCommit?: string;
+  latestCommitFull?: string;
   latestCommitMessage?: string;
   updateAvailable: boolean;
   checkedAt: string;
@@ -185,6 +186,7 @@ export class GitHubUpdateChecker {
             currentVersion,
             latestVersion,
             ...(latestCommit ? { latestCommit } : {}),
+            ...(fullSha ? { latestCommitFull: fullSha } : {}),
             ...(latestCommitMessage ? { latestCommitMessage } : {}),
             updateAvailable: compareSemver(latestVersion, currentVersion) > 0,
             checkedAt,

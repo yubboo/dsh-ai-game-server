@@ -45,6 +45,7 @@ describe("dsh native plugin & bundle", () => {
       expect(clientBundle).toContain(`window.__ModuleLoader__.load`);
       expect(clientBundle).toContain(JSON.stringify(pkg.name));
       expect(clientBundle).toContain("sidebar.panellist");
+      expect(clientBundle).toContain("sidebar.workspaces.header.action");
       expect(clientBundle).toContain("settings.section");
       expect(clientBundle).toContain("sidebar.right.pane.tab");
       expect(clientBundle).toContain("plugins.detail.section");
@@ -104,6 +105,7 @@ describe("dsh native plugin & bundle", () => {
 
     const registeredTools: Array<{ name: string; execute: (args: unknown) => Promise<unknown> }> = [];
     const registeredRoutes: Array<{ kind: string; path: string }> = [];
+    const registeredPresets: Array<{ id: string; name: string }> = [];
     let preExecuteListener: ((exec: unknown, next: () => Promise<unknown>) => Promise<unknown>) | undefined;
 
     const allowedRootProps = new Set(["effect", "on", "inject", ...mod.inject]);
@@ -120,8 +122,20 @@ describe("dsh native plugin & bundle", () => {
           return () => {};
         },
       },
-      inject(_deps: string[], _cb: (scopedCtx: unknown) => void) {
-        // Optional sub-inject (e.g. pluginManager) does not run synchronously if service is absent
+      inject(deps: string[], cb: (scopedCtx: unknown) => void) {
+        if (deps.includes("agentPresets")) {
+          cb({
+            agentPresets: {
+              register(preset: { id: string; name: string }) {
+                registeredPresets.push(preset);
+                return () => {};
+              },
+            },
+            effect(fn: () => unknown) {
+              fn();
+            },
+          });
+        }
       },
       effect(cb: () => unknown) {
         cb();
@@ -149,6 +163,8 @@ describe("dsh native plugin & bundle", () => {
     expect(registeredTools.length).toBe(11);
     expect(registeredRoutes).toHaveLength(1);
     expect(registeredRoutes[0]).toMatchObject({ kind: "prefix", path: "/api/dsh-game-server" });
+    expect(registeredPresets).toHaveLength(1);
+    expect(registeredPresets[0]).toMatchObject({ id: "game-server", name: "游戏服务器运维" });
 
     // Verify native DSH pre-execute approval & EULA guard
     expect(preExecuteListener).toBeDefined();

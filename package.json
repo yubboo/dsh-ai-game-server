@@ -1,7 +1,7 @@
 {
   "name": "dsh-ai-game-server",
   "private": true,
-  "version": "0.0.7",
+  "version": "0.1.0",
   "description": "DSH（大肥鱼）原生游戏服务器自动化运维插件（Minecraft 五大类多核心 + 原生审批 + 右侧边栏控制面板）",
   "type": "module",
   "main": "./lib/index.js",

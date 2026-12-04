@@ -156,12 +156,24 @@ function usePluginUpdateStatus() {
     setUpdateMsg("");
     try {
       const res = await fetch("/api/dsh-game-server/self-update", { method: "POST" });
-      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; targetVersion?: string; error?: string };
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        targetVersion?: string;
+        application?: string;
+        error?: string;
+      };
       if (!res.ok || !data.ok) {
         setUpdateMsg(`更新失败：${data.error ?? `HTTP ${res.status}`}`);
         return;
       }
-      setUpdateMsg(`✔ 已触发更新到 v${data.targetVersion ?? ""}，若界面未自动重载请刷新或重启 DSH。`);
+      if (data.application === "restart-required") {
+        setUpdateMsg(`✔ 已安装 v${data.targetVersion ?? ""}，当前环境未开启 HMR，请重启 DSH 生效。`);
+      } else {
+        setUpdateMsg(`✔ 已热更新到 v${data.targetVersion ?? ""}，正在自动刷新界面（无需重启 DSH）...`);
+        setTimeout(() => {
+          if (typeof window !== "undefined") window.location.reload();
+        }, 800);
+      }
     } catch (err) {
       setUpdateMsg(`更新失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -268,6 +280,92 @@ const PANEL_CSS = `
   font-size: 12px;
   color: var(--dsw-alias-label-secondary, #8fa0b5);
 }
+.dgs-ws-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, #8fa0b5);
+  cursor: pointer;
+}
+.dgs-ws-trigger:hover,
+.dgs-ws-trigger.active {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,0.18));
+  color: var(--dsw-alias-label-primary, #e6edf5);
+}
+.dgs-subnav-drawer {
+  position: fixed;
+  top: 44px;
+  left: 260px;
+  bottom: 12px;
+  width: 244px;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  background: var(--dsw-alias-bg-layer-1, #181a1f);
+  border: 1px solid var(--dsw-alias-border-l3, rgba(128,128,128,0.26));
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(0,0,0,0.42);
+  color: var(--dsw-alias-label-primary, #e6edf5);
+  overflow: hidden;
+  font-size: 13px;
+}
+.dgs-subnav-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--dsw-alias-border-l3, rgba(128,128,128,0.18));
+}
+.dgs-subnav-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 10px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.dgs-subnav-group-title {
+  padding: 0 8px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-secondary, #8fa0b5);
+  letter-spacing: 0.03em;
+}
+.dgs-subnav-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: 12.5px;
+  text-align: left;
+}
+.dgs-subnav-item:hover {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,0.16));
+}
+.dgs-subnav-item.active {
+  background: rgba(59,130,246,0.18);
+  color: #93c5fd;
+}
+.dgs-subnav-tag {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--dsw-alias-border-l3, rgba(128,128,128,0.28));
+  color: var(--dsw-alias-label-secondary, #8fa0b5);
+}
 .dgs-input {
   padding: 6px 8px;
   border-radius: 6px;
@@ -322,6 +420,144 @@ function ServerGlyph({ size = 18 }: { size?: number }) {
       <circle cx="6.5" cy="6" r="0.9" fill="currentColor" />
       <circle cx="6.5" cy="14" r="0.9" fill="currentColor" />
     </svg>
+  );
+}
+
+function SubnavMenuGlyph({ size = 15 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <rect x="2.5" y="3.5" width="15" height="13" rx="2.2" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M7.5 3.5V16.5" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M10.5 7.5H14.5M10.5 10.5H14.5M10.5 13.5H13" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+interface DirectoryMenuItem {
+  id: string;
+  label: string;
+  badge?: string;
+  action: "workbench" | "planned";
+  section?: string;
+}
+
+interface DirectoryMenuGroup {
+  title: string;
+  items: DirectoryMenuItem[];
+}
+
+const SECONDARY_MENU_DIRECTORY: DirectoryMenuGroup[] = [
+  {
+    title: "服务端管理",
+    items: [
+      { id: "instances", label: "实例总览", action: "workbench", section: "instances" },
+      { id: "create", label: "快速建服（Paper / 多核心）", action: "workbench", section: "create" },
+      { id: "env-check", label: "Java 与环境检测", action: "workbench", section: "env-check" },
+    ],
+  },
+  {
+    title: "运维与排障",
+    items: [
+      { id: "logs", label: "实时控制台日志", action: "workbench", section: "logs" },
+      { id: "configs", label: "配置文件沙箱管理", badge: "规划中", action: "planned" },
+      { id: "crash", label: "崩溃报告分析", badge: "规划中", action: "planned" },
+    ],
+  },
+  {
+    title: "生态与扩展",
+    items: [
+      { id: "plugins-mods", label: "插件与模组中心", badge: "规划中", action: "planned" },
+      { id: "snapshots", label: "实例快照与回滚", badge: "规划中", action: "planned" },
+    ],
+  },
+];
+
+let sharedLayoutSelectPanel: ((panelId: string) => void) | undefined;
+
+function WorkspaceSecondaryMenuAction() {
+  ensurePanelCss();
+  const [open, setOpen] = useState(false);
+  const [activeId, setActiveId] = useState("instances");
+  const [hint, setHint] = useState("");
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open]);
+
+  const onSelectItem = (item: DirectoryMenuItem) => {
+    setActiveId(item.id);
+    if (item.action === "planned") {
+      setHint(`「${item.label}」已预留目录入口，将在后续版本接入。`);
+      return;
+    }
+    setHint("");
+    try {
+      sharedLayoutSelectPanel?.("dsh-ai-game-server");
+    } catch {
+      // Ignore if layout panel switcher is unavailable in current view.
+    }
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("dgs:navigate", { detail: { section: item.section ?? item.id } }));
+    }
+    setOpen(false);
+  };
+
+  return (
+    <>
+      <button
+        type="button"
+        className={`dgs-ws-trigger${open ? " active" : ""}`}
+        title="左二会话菜单目录（游戏服务器）"
+        aria-label="左二会话菜单目录"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <SubnavMenuGlyph />
+      </button>
+      {open ? (
+        <aside className="dgs-subnav-drawer" aria-label="左二菜单目录">
+          <div className="dgs-subnav-head">
+            <div className="dgs-row" style={{ gap: 6 }}>
+              <ServerGlyph size={16} />
+              <strong style={{ fontSize: 13 }}>功能菜单目录</strong>
+            </div>
+            <button type="button" className="dgs-ws-trigger" title="收起目录 (Esc)" onClick={() => setOpen(false)}>
+              ✕
+            </button>
+          </div>
+          <div className="dgs-subnav-body">
+            {SECONDARY_MENU_DIRECTORY.map((group) => (
+              <div key={group.title}>
+                <div className="dgs-subnav-group-title">{group.title}</div>
+                <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                  {group.items.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className={`dgs-subnav-item${activeId === item.id ? " active" : ""}`}
+                      onClick={() => onSelectItem(item)}
+                    >
+                      <span>{item.label}</span>
+                      {item.badge ? <span className="dgs-subnav-tag">{item.badge}</span> : null}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ))}
+            {hint ? (
+              <div className="dgs-muted" style={{ padding: "6px 8px", borderTop: "1px solid rgba(128,128,128,0.18)" }}>
+                {hint}
+              </div>
+            ) : null}
+          </div>
+        </aside>
+      ) : null}
+    </>
   );
 }
 
@@ -600,21 +836,27 @@ function PluginDetailUpdateBadge({ subject }: { subject?: unknown }) {
 
 function PluginDetailUpdateAction({ subject }: { subject?: unknown }) {
   ensurePanelCss();
-  const { status: rawStatus, updating, triggerUpdate } = usePluginUpdateStatus();
+  const { status: rawStatus, updating, updateMsg, triggerUpdate } = usePluginUpdateStatus();
   const status = resolveEffectiveStatus(rawStatus, subject);
   if (!isOwnBundleSubject(subject) || !status?.updateAvailable || !status.latestVersion || !status.canSelfUpdate) {
     return null;
   }
   return (
-    <button
-      type="button"
-      className="dgs-btn primary"
-      disabled={updating}
-      onClick={() => void triggerUpdate()}
-      style={{ marginRight: 8 }}
-    >
-      {updating ? "更新中..." : `更新到 v${status.latestVersion}`}
-    </button>
+    <span className="dgs-row" style={{ marginRight: 8 }}>
+      <button
+        type="button"
+        className="dgs-btn primary"
+        disabled={updating}
+        onClick={() => void triggerUpdate()}
+      >
+        {updating ? "更新中..." : `更新到 v${status.latestVersion}`}
+      </button>
+      {updateMsg ? (
+        <span className="dgs-muted" style={{ color: updateMsg.startsWith("✔") ? "#22c55e" : "#f59e0b" }}>
+          {updateMsg}
+        </span>
+      ) : null}
+    </span>
   );
 }
 
@@ -963,6 +1205,10 @@ interface ClientContext {
       component: (...args: any[]) => any,
     ) => () => void;
   };
+  layout?: {
+    selectPanel?: (id: string) => void;
+  };
+  inject?: (deps: string[], callback: (scopedCtx: ClientContext) => void) => void;
   effect: (cb: () => void | (() => void), label?: string) => void;
 }
 
@@ -971,6 +1217,35 @@ export const inject = ["sidebarRightTabs", "slots"];
 
 export function apply(ctx: ClientContext): void {
   const PLUGIN_ID = "dsh-ai-game-server";
+
+  // 可选捕获 layout.selectPanel，供左二菜单目录点击时切换到主工作台
+  if (ctx.inject) {
+    ctx.inject(["layout"], (scopedCtx) => {
+      if (typeof scopedCtx.layout?.selectPanel === "function") {
+        sharedLayoutSelectPanel = (id: string) => scopedCtx.layout?.selectPanel?.(id);
+        scopedCtx.effect(() => () => {
+          sharedLayoutSelectPanel = undefined;
+        });
+      }
+    });
+  }
+
+  // 0. 左侧「工作区」标题栏按钮：展开/收起左二会话菜单目录
+  ctx.effect(
+    () =>
+      ctx.slots.inject("sidebar.workspaces.header.action", () =>
+        ctx.slots.register(
+          {
+            name: "sidebar.workspaces.header.action",
+            id: `${PLUGIN_ID}-secondary-menu`,
+            order: 10,
+          },
+          WorkspaceSecondaryMenuAction,
+        ),
+      ),
+    "dsh-ai-game-server:workspace-secondary-menu",
+  );
+
   // 1. 左侧主导航栏入口 + 全屏工作台页面（与 MC 模组工坊 / 饥荒开服 同级）
   ctx.effect(
     () =>

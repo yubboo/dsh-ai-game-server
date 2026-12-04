@@ -658,8 +658,9 @@ function Push-ToGitHub {
                 throw "Git 尚未设置 user.name 或 user.email，请先配置后再推送。"
             }
 
-            $defaultCommitMsg = if ($targetVersion -ne $currentVersion) { "release: v$targetVersion" } else { "更新 dsh-ai-game-server" }
+            $defaultCommitMsg = if ($targetVersion -ne $currentVersion) { "release(dsh): v$targetVersion" } else { "chore: 更新 dsh-ai-game-server" }
             Write-Host ""
+            Write-Host "  【提交规范】 请写明类型与改动，例如：feat(dsh-adapter): 新增工作台与设置页 / fix(host): 修复启动报错" -ForegroundColor DarkGray
             Write-Host "  ▸ 请输入提交说明（回车默认：$defaultCommitMsg）: " -NoNewline -ForegroundColor Cyan
             $message = (Read-Host).Trim()
             if ([string]::IsNullOrWhiteSpace($message)) { $message = $defaultCommitMsg }

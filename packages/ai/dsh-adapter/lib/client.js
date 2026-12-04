@@ -119,7 +119,14 @@ function usePluginUpdateStatus() {
         setUpdateMsg(`\u66F4\u65B0\u5931\u8D25\uFF1A${data.error ?? `HTTP ${res.status}`}`);
         return;
       }
-      setUpdateMsg(`\u2714 \u5DF2\u89E6\u53D1\u66F4\u65B0\u5230 v${data.targetVersion ?? ""}\uFF0C\u82E5\u754C\u9762\u672A\u81EA\u52A8\u91CD\u8F7D\u8BF7\u5237\u65B0\u6216\u91CD\u542F DSH\u3002`);
+      if (data.application === "restart-required") {
+        setUpdateMsg(`\u2714 \u5DF2\u5B89\u88C5 v${data.targetVersion ?? ""}\uFF0C\u5F53\u524D\u73AF\u5883\u672A\u5F00\u542F HMR\uFF0C\u8BF7\u91CD\u542F DSH \u751F\u6548\u3002`);
+      } else {
+        setUpdateMsg(`\u2714 \u5DF2\u70ED\u66F4\u65B0\u5230 v${data.targetVersion ?? ""}\uFF0C\u6B63\u5728\u81EA\u52A8\u5237\u65B0\u754C\u9762\uFF08\u65E0\u9700\u91CD\u542F DSH\uFF09...`);
+        setTimeout(() => {
+          if (typeof window !== "undefined") window.location.reload();
+        }, 800);
+      }
     } catch (err) {
       setUpdateMsg(`\u66F4\u65B0\u5931\u8D25\uFF1A${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -222,6 +229,92 @@ var PANEL_CSS = `
   font-size: 12px;
   color: var(--dsw-alias-label-secondary, #8fa0b5);
 }
+.dgs-ws-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, #8fa0b5);
+  cursor: pointer;
+}
+.dgs-ws-trigger:hover,
+.dgs-ws-trigger.active {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,0.18));
+  color: var(--dsw-alias-label-primary, #e6edf5);
+}
+.dgs-subnav-drawer {
+  position: fixed;
+  top: 44px;
+  left: 260px;
+  bottom: 12px;
+  width: 244px;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  background: var(--dsw-alias-bg-layer-1, #181a1f);
+  border: 1px solid var(--dsw-alias-border-l3, rgba(128,128,128,0.26));
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(0,0,0,0.42);
+  color: var(--dsw-alias-label-primary, #e6edf5);
+  overflow: hidden;
+  font-size: 13px;
+}
+.dgs-subnav-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--dsw-alias-border-l3, rgba(128,128,128,0.18));
+}
+.dgs-subnav-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 10px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.dgs-subnav-group-title {
+  padding: 0 8px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-secondary, #8fa0b5);
+  letter-spacing: 0.03em;
+}
+.dgs-subnav-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: 12.5px;
+  text-align: left;
+}
+.dgs-subnav-item:hover {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,0.16));
+}
+.dgs-subnav-item.active {
+  background: rgba(59,130,246,0.18);
+  color: #93c5fd;
+}
+.dgs-subnav-tag {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--dsw-alias-border-l3, rgba(128,128,128,0.28));
+  color: var(--dsw-alias-label-secondary, #8fa0b5);
+}
 .dgs-input {
   padding: 6px 8px;
   border-radius: 6px;
@@ -272,6 +365,111 @@ function ServerGlyph({ size = 18 }) {
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)("rect", { x: "3", y: "11.5", width: "14", height: "5", rx: "1.4", stroke: "currentColor", strokeWidth: "1.4" }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", { cx: "6.5", cy: "6", r: "0.9", fill: "currentColor" }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", { cx: "6.5", cy: "14", r: "0.9", fill: "currentColor" })
+  ] });
+}
+function SubnavMenuGlyph({ size = 15 }) {
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("svg", { width: size, height: size, viewBox: "0 0 20 20", fill: "none", "aria-hidden": "true", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("rect", { x: "2.5", y: "3.5", width: "15", height: "13", rx: "2.2", stroke: "currentColor", strokeWidth: "1.4" }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", { d: "M7.5 3.5V16.5", stroke: "currentColor", strokeWidth: "1.4" }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", { d: "M10.5 7.5H14.5M10.5 10.5H14.5M10.5 13.5H13", stroke: "currentColor", strokeWidth: "1.3", strokeLinecap: "round" })
+  ] });
+}
+var SECONDARY_MENU_DIRECTORY = [
+  {
+    title: "\u670D\u52A1\u7AEF\u7BA1\u7406",
+    items: [
+      { id: "instances", label: "\u5B9E\u4F8B\u603B\u89C8", action: "workbench", section: "instances" },
+      { id: "create", label: "\u5FEB\u901F\u5EFA\u670D\uFF08Paper / \u591A\u6838\u5FC3\uFF09", action: "workbench", section: "create" },
+      { id: "env-check", label: "Java \u4E0E\u73AF\u5883\u68C0\u6D4B", action: "workbench", section: "env-check" }
+    ]
+  },
+  {
+    title: "\u8FD0\u7EF4\u4E0E\u6392\u969C",
+    items: [
+      { id: "logs", label: "\u5B9E\u65F6\u63A7\u5236\u53F0\u65E5\u5FD7", action: "workbench", section: "logs" },
+      { id: "configs", label: "\u914D\u7F6E\u6587\u4EF6\u6C99\u7BB1\u7BA1\u7406", badge: "\u89C4\u5212\u4E2D", action: "planned" },
+      { id: "crash", label: "\u5D29\u6E83\u62A5\u544A\u5206\u6790", badge: "\u89C4\u5212\u4E2D", action: "planned" }
+    ]
+  },
+  {
+    title: "\u751F\u6001\u4E0E\u6269\u5C55",
+    items: [
+      { id: "plugins-mods", label: "\u63D2\u4EF6\u4E0E\u6A21\u7EC4\u4E2D\u5FC3", badge: "\u89C4\u5212\u4E2D", action: "planned" },
+      { id: "snapshots", label: "\u5B9E\u4F8B\u5FEB\u7167\u4E0E\u56DE\u6EDA", badge: "\u89C4\u5212\u4E2D", action: "planned" }
+    ]
+  }
+];
+var sharedLayoutSelectPanel;
+function WorkspaceSecondaryMenuAction() {
+  ensurePanelCss();
+  const [open, setOpen] = (0, import_react.useState)(false);
+  const [activeId, setActiveId] = (0, import_react.useState)("instances");
+  const [hint, setHint] = (0, import_react.useState)("");
+  (0, import_react.useEffect)(() => {
+    if (!open) return;
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open]);
+  const onSelectItem = (item) => {
+    setActiveId(item.id);
+    if (item.action === "planned") {
+      setHint(`\u300C${item.label}\u300D\u5DF2\u9884\u7559\u76EE\u5F55\u5165\u53E3\uFF0C\u5C06\u5728\u540E\u7EED\u7248\u672C\u63A5\u5165\u3002`);
+      return;
+    }
+    setHint("");
+    try {
+      sharedLayoutSelectPanel?.("dsh-ai-game-server");
+    } catch {
+    }
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("dgs:navigate", { detail: { section: item.section ?? item.id } }));
+    }
+    setOpen(false);
+  };
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      "button",
+      {
+        type: "button",
+        className: `dgs-ws-trigger${open ? " active" : ""}`,
+        title: "\u5DE6\u4E8C\u4F1A\u8BDD\u83DC\u5355\u76EE\u5F55\uFF08\u6E38\u620F\u670D\u52A1\u5668\uFF09",
+        "aria-label": "\u5DE6\u4E8C\u4F1A\u8BDD\u83DC\u5355\u76EE\u5F55",
+        "aria-expanded": open,
+        onClick: () => setOpen((v) => !v),
+        children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SubnavMenuGlyph, {})
+      }
+    ),
+    open ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("aside", { className: "dgs-subnav-drawer", "aria-label": "\u5DE6\u4E8C\u83DC\u5355\u76EE\u5F55", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dgs-subnav-head", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dgs-row", style: { gap: 6 }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ServerGlyph, { size: 16 }),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("strong", { style: { fontSize: 13 }, children: "\u529F\u80FD\u83DC\u5355\u76EE\u5F55" })
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", className: "dgs-ws-trigger", title: "\u6536\u8D77\u76EE\u5F55 (Esc)", onClick: () => setOpen(false), children: "\u2715" })
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "dgs-subnav-body", children: [
+        SECONDARY_MENU_DIRECTORY.map((group) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "dgs-subnav-group-title", children: group.title }),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { display: "flex", flexDirection: "column", gap: 2 }, children: group.items.map((item) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+            "button",
+            {
+              type: "button",
+              className: `dgs-subnav-item${activeId === item.id ? " active" : ""}`,
+              onClick: () => onSelectItem(item),
+              children: [
+                /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: item.label }),
+                item.badge ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "dgs-subnav-tag", children: item.badge }) : null
+              ]
+            },
+            item.id
+          )) })
+        ] }, group.title)),
+        hint ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "dgs-muted", style: { padding: "6px 8px", borderTop: "1px solid rgba(128,128,128,0.18)" }, children: hint }) : null
+      ] })
+    ] }) : null
   ] });
 }
 function GameServerPanel() {
@@ -511,22 +709,24 @@ function PluginDetailUpdateBadge({ subject }) {
 }
 function PluginDetailUpdateAction({ subject }) {
   ensurePanelCss();
-  const { status: rawStatus, updating, triggerUpdate } = usePluginUpdateStatus();
+  const { status: rawStatus, updating, updateMsg, triggerUpdate } = usePluginUpdateStatus();
   const status = resolveEffectiveStatus(rawStatus, subject);
   if (!isOwnBundleSubject(subject) || !status?.updateAvailable || !status.latestVersion || !status.canSelfUpdate) {
     return null;
   }
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-    "button",
-    {
-      type: "button",
-      className: "dgs-btn primary",
-      disabled: updating,
-      onClick: () => void triggerUpdate(),
-      style: { marginRight: 8 },
-      children: updating ? "\u66F4\u65B0\u4E2D..." : `\u66F4\u65B0\u5230 v${status.latestVersion}`
-    }
-  );
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "dgs-row", style: { marginRight: 8 }, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      "button",
+      {
+        type: "button",
+        className: "dgs-btn primary",
+        disabled: updating,
+        onClick: () => void triggerUpdate(),
+        children: updating ? "\u66F4\u65B0\u4E2D..." : `\u66F4\u65B0\u5230 v${status.latestVersion}`
+      }
+    ),
+    updateMsg ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "dgs-muted", style: { color: updateMsg.startsWith("\u2714") ? "#22c55e" : "#f59e0b" }, children: updateMsg }) : null
+  ] });
 }
 function PluginDetailVersionSection({ subject }) {
   ensurePanelCss();
@@ -810,6 +1010,30 @@ var name = "dsh-ai-game-server-client";
 var inject = ["sidebarRightTabs", "slots"];
 function apply(ctx) {
   const PLUGIN_ID = "dsh-ai-game-server";
+  if (ctx.inject) {
+    ctx.inject(["layout"], (scopedCtx) => {
+      if (typeof scopedCtx.layout?.selectPanel === "function") {
+        sharedLayoutSelectPanel = (id) => scopedCtx.layout?.selectPanel?.(id);
+        scopedCtx.effect(() => () => {
+          sharedLayoutSelectPanel = void 0;
+        });
+      }
+    });
+  }
+  ctx.effect(
+    () => ctx.slots.inject(
+      "sidebar.workspaces.header.action",
+      () => ctx.slots.register(
+        {
+          name: "sidebar.workspaces.header.action",
+          id: `${PLUGIN_ID}-secondary-menu`,
+          order: 10
+        },
+        WorkspaceSecondaryMenuAction
+      )
+    ),
+    "dsh-ai-game-server:workspace-secondary-menu"
+  );
   ctx.effect(
     () => ctx.slots.inject(
       "sidebar.panellist",
