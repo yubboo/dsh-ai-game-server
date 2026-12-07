@@ -5,12 +5,22 @@
 ## [Unreleased]
 
 ### 新增
+- **对齐官方 DSH 建立中英双语文档体系**：新增 `README.md` / `README.zh.md`、`SAFETY.md` / `SAFETY.zh.md` 与 `packages/ai/dsh-adapter/README.md` / `README.zh.md` 双向切换入口，并将中英双语文档规范与内置浏览器实机验收规则写入 `AGENTS.md`。
 - **接入 Mojang Vanilla 原版服务端**：通过官方版本清单获取正式版元数据，校验元数据 SHA-1、服务端 JAR SHA-1 与文件大小，并按元数据检查最低 Java 版本；UI 仅标记为「已接入，待实测」。
 
 ### 修复
-- （暂无）
+- **修复游戏服务器 Agent 预设加载失败**：在预设子组合中使用官方 `@deepseek-ai/dsh-persona` 定义专属人设，避免重复挂载主配置已注册的 `dsh-system-prompt` 服务。
+- **修正工作区菜单入口与展示位置**：在原生搜索框旁增加独立切换按钮，菜单在工作区列表区域内切换显示；保留 DSH 搜索框节点、状态与交互。
+- **接通工作区菜单与服务器操作区**：实例总览、快速建服、Java 环境检测和实时日志入口会切换到工作台并定位对应区域；Java 入口会自动执行环境检查，规划中的功能不再显示成已选中。
+- **恢复工作区标题栏菜单入口**：移除 DSH 未声明的 `sidebar.workspaces.header.action` 注入，改为在官方稳定标记上挂载菜单，并在插件卸载或标题栏重建时清理。
 
 ### 优化
+- **重构独立控制中心 UI 为四栏可拖拽工作台与专属设置中心（`packages/ui/control-center`）**：
+  - 移植 4 轨道 CSS Grid 壳层、50% 阈值弹性磁吸拖拽手柄、三栏悬浮圆角胶囊顶栏与严格贴栏悬浮卡片几何。
+  - 新增深色 / 跟随系统 / 浅色三档主题切换（全 CSS 变量纯黑白高级灰体系）、游戏服务器专属设置中心弹窗（`Ctrl+,` / `Ctrl+B` / `Ctrl+J`）与 `InstanceDetailPanel` 单实例详情工作台（概览诊断、沙箱文件只读查看、关键字过滤日志）。
+- **同步升级 DSH 原生插件工作台为多栏 Bento 矩阵风格（`packages/ai/dsh-adapter`）**：
+  - 新增 `TelemetryVisuals.tsx`（SVG 趋势折线与环形状态仪），使用 CSS 容器查询（`@container`）在 DSH 宽屏主工作台呈现非对称 Bento Hero + 双栏实例矩阵/建服工作区 + 级别过滤终端，在 DSH 右侧窄栏自动平滑退化为紧凑单列。
+- **重做游戏服务器工作台信息层级**：精简重复卡片，增加清晰的状态栏与字段标签，改善实例状态和空态展示，并适配窄屏布局。
 - **对齐官方 DSH 目录与命名规范重构 `dsh-adapter`**：
   - 将原先单文件 `src/host.ts` 拆分为 `src/host/{types,settings-store,agent-preset,tools,web-routes}.ts` 模块。
   - 将原先单文件 `src/client.tsx` 拆分为 `src/client/{contract,icons,updates,sidebar,workbench,settings}/` 领域目录，统一采用 `PascalCase.tsx` + 同名 `PascalCase.module.css`（配合 `src/css-modules.d.ts` 与 `scripts/build-dsh-plugin.ts` 的 CSS Modules 内联插件）。

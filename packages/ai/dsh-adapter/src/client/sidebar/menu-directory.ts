@@ -1,9 +1,11 @@
+import type { WorkbenchSection } from "../workbench/workbench-navigation.js";
+
 export interface DirectoryMenuItem {
   id: string;
   label: string;
   badge?: string;
   action: "workbench" | "planned";
-  section?: string;
+  section?: WorkbenchSection;
 }
 
 export interface DirectoryMenuGroup {

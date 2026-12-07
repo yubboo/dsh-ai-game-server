@@ -38,6 +38,7 @@
   "devDependencies": {
     "@dsh-ai-game-server/minecraft": "workspace:*",
     "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
     "react": "19.3.1",
     "zod": "4.6.7"
   }

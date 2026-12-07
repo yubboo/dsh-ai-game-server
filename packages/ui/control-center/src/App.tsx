@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import type { FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { CSSProperties, FormEvent } from "react";
 import type {
   AuditEvent,
   ControlTask,
@@ -9,34 +9,94 @@ import type {
   NodeRecord,
   ToolExecutionResponse,
 } from "@dsh-ai-game-server/contracts-core";
+import { BentoStage } from "./components/BentoStage.tsx";
+import { CreateInstanceModal } from "./components/CreateInstanceModal.tsx";
+import { IconRail } from "./components/IconRail.tsx";
+import { InstanceListRail } from "./components/InstanceListRail.tsx";
+import { ResizeHandle } from "./components/ResizeHandle.tsx";
+import { RightInspector } from "./components/RightInspector.tsx";
+import { SettingsDialog, type SettingsTab } from "./components/SettingsDialog.tsx";
+import { useSidebarResize, type ResizeSide } from "./layout/use-sidebar-resize.ts";
+import { useThemeMode } from "./layout/use-theme-mode.ts";
+import type { McpConfigReply, RailView } from "./types/control-center.ts";
+import styles from "./App.module.css";
 
-interface McpConfigReply {
-  mcpUrl: string;
-  transport: string;
-  authHeader: string;
-  dshPatchYaml: string;
+function readBoolPref(key: string, fallback: boolean): boolean {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw === "true") return true;
+    if (raw === "false") return false;
+  } catch {
+    // ignore
+  }
+  return fallback;
 }
 
-const statusText: Record<string, string> = {
-  "pending-approval": "等待审批",
-  queued: "排队中",
-  running: "执行中",
-  succeeded: "已完成",
-  failed: "失败",
-  rejected: "已拒绝",
-  cancelled: "已取消",
-  "timed-out": "已超时",
-};
-
-const categoryLabel: Record<string, string> = {
-  vanilla: "原版端",
-  plugin: "插件端",
-  modded: "模组端",
-  hybrid: "混合端",
-  proxy: "群组端",
-};
-
 export function App() {
+  const { mode: themeMode, setMode: setThemeMode } = useThemeMode();
+  const [activeView, setActiveView] = useState<RailView>("overview");
+  const [createOpen, setCreateOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance");
+
+  const [leftOpen, setLeftOpen] = useState(() => readBoolPref("dsh-game-left-open", true));
+  const [rightOpen, setRightOpen] = useState(() => readBoolPref("dsh-game-right-open", true));
+  const shellRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("dsh-game-left-open", String(leftOpen));
+      localStorage.setItem("dsh-game-right-open", String(rightOpen));
+    } catch {
+      // ignore
+    }
+  }, [leftOpen, rightOpen]);
+
+  const handleCollapseSide = useCallback((side: ResizeSide) => {
+    if (side === "left") setLeftOpen(false);
+    else setRightOpen(false);
+  }, []);
+
+  const { leftWidth, rightWidth, dragState, startResize, handleKeyDown } = useSidebarResize({
+    shellRef,
+    leftOpen,
+    rightOpen,
+    onCollapseSide: handleCollapseSide,
+  });
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      if (e.key === ",") {
+        e.preventDefault();
+        setSettingsOpen((prev) => !prev);
+      } else if (e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        setLeftOpen((prev) => !prev);
+      } else if (e.key.toLowerCase() === "j") {
+        e.preventDefault();
+        setRightOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const handleDisconnect = () => {
+    localStorage.removeItem("dsh-game-token");
+    setToken("");
+    setTokenInput("");
+    autoLoadedNodeRef.current = "";
+  };
+
+  const handleResetLayout = () => {
+    localStorage.removeItem("dsh-game-left-width");
+    localStorage.removeItem("dsh-game-right-width");
+    setLeftOpen(true);
+    setRightOpen(true);
+    setNotice("已恢复默认四栏布局。");
+  };
+
   const [token, setToken] = useState(() => localStorage.getItem("dsh-game-token") ?? "");
   const [tokenInput, setTokenInput] = useState(token);
   const [nodes, setNodes] = useState<NodeRecord[]>([]);
@@ -48,6 +108,7 @@ export function App() {
   const [mcpConfig, setMcpConfig] = useState<McpConfigReply | null>(null);
 
   const [selectedNode, setSelectedNode] = useState("");
+  const [selectedInstanceId, setSelectedInstanceId] = useState("");
   const [selectedCore, setSelectedCore] = useState("paper");
   const [version, setVersion] = useState("1.21.4");
   const [instanceId, setInstanceId] = useState("survival-main");
@@ -58,6 +119,8 @@ export function App() {
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const autoLoadedNodeRef = useRef("");
+  const refreshInstancesRef = useRef<(() => void) | null>(null);
 
   const api = useCallback(
     async <T,>(path: string, init?: RequestInit): Promise<T> => {
@@ -83,7 +146,7 @@ export function App() {
         api<{ nodes: NodeRecord[] }>("/api/nodes"),
         api<{ tasks: ControlTask[] }>("/api/tasks"),
         api<{ events: AuditEvent[] }>("/api/events"),
-        api<{ logs: LogEntry[] }>("/api/logs?limit=120"),
+        api<{ logs: LogEntry[] }>("/api/logs?limit=160"),
         api<McpConfigReply>("/api/mcp/config"),
       ]);
       setNodes(nodeData.nodes);
@@ -105,7 +168,6 @@ export function App() {
     void refreshAll();
   }, [refreshAll]);
 
-  // Live SSE subscription for nodes, tasks, audit events, and logs.
   useEffect(() => {
     if (!token) return;
     const stream = new EventSource(`/api/events/stream?token=${encodeURIComponent(token)}`);
@@ -128,6 +190,14 @@ export function App() {
         next[idx] = task;
         return next;
       });
+      if (
+        task.status === "succeeded" &&
+        (task.toolName === "minecraft.instance.create" ||
+          task.toolName === "minecraft.instance.start" ||
+          task.toolName === "minecraft.instance.stop")
+      ) {
+        refreshInstancesRef.current?.();
+      }
     });
     stream.addEventListener("audit.created", (e) => {
       const evt = JSON.parse((e as MessageEvent).data) as AuditEvent;
@@ -143,23 +213,23 @@ export function App() {
   }, [token]);
 
   const executeTool = useCallback(
-    async (toolName: string, input: Record<string, unknown> = {}) => {
+    async (toolName: string, input: Record<string, unknown> = {}, silent = false) => {
       if (!selectedNode) {
         setError("请先等待或选择一个在线 Daemon 节点");
         return null;
       }
       setBusy(true);
       setError("");
-      setNotice("");
+      if (!silent) setNotice("");
       try {
         const res = await api<ToolExecutionResponse>("/api/tools/execute", {
           method: "POST",
           body: JSON.stringify({ nodeId: selectedNode, toolName, input }),
         });
         if (res.approvalRequired) {
-          setNotice(`变更任务 ${toolName} 已提交，请在下方审批队列中批准执行。`);
-        } else if (res.task.status === "succeeded") {
-          setNotice(`${toolName} 执行成功。`);
+          setNotice(`变更任务 ${toolName} 已进入审批队列。`);
+        } else if (res.task.status === "succeeded" && !silent) {
+          setNotice(`${toolName} 执行完成。`);
         } else if (res.task.error) {
           setError(res.task.error);
         }
@@ -174,19 +244,35 @@ export function App() {
     [api, selectedNode],
   );
 
-  const loadMinecraftState = useCallback(async () => {
-    if (!selectedNode) return;
-    const [coreRes, instRes] = await Promise.all([
-      executeTool("minecraft.cores.list", { includePlanned: true }),
-      executeTool("minecraft.instances.list", {}),
-    ]);
-    if (coreRes?.task.status === "succeeded" && Array.isArray(coreRes.task.result)) {
-      setCores(coreRes.task.result as MinecraftCoreInfo[]);
+  const loadMinecraftState = useCallback(
+    async (silent = false) => {
+      if (!selectedNode) return;
+      const [coreRes, instRes] = await Promise.all([
+        executeTool("minecraft.cores.list", { includePlanned: true }, silent),
+        executeTool("minecraft.instances.list", {}, silent),
+      ]);
+      if (coreRes?.task.status === "succeeded" && Array.isArray(coreRes.task.result)) {
+        setCores(coreRes.task.result as MinecraftCoreInfo[]);
+      }
+      if (instRes?.task.status === "succeeded" && Array.isArray(instRes.task.result)) {
+        setInstances(instRes.task.result as MinecraftInstanceSummary[]);
+      }
+    },
+    [executeTool, selectedNode],
+  );
+
+  useEffect(() => {
+    refreshInstancesRef.current = () => {
+      void loadMinecraftState(true);
+    };
+  }, [loadMinecraftState]);
+
+  useEffect(() => {
+    if (selectedNode && autoLoadedNodeRef.current !== selectedNode) {
+      autoLoadedNodeRef.current = selectedNode;
+      void loadMinecraftState(true);
     }
-    if (instRes?.task.status === "succeeded" && Array.isArray(instRes.task.result)) {
-      setInstances(instRes.task.result as MinecraftInstanceSummary[]);
-    }
-  }, [executeTool, selectedNode]);
+  }, [loadMinecraftState, selectedNode]);
 
   const pendingApprovals = useMemo(
     () => tasks.filter((task) => task.status === "pending-approval"),
@@ -198,6 +284,7 @@ export function App() {
     const cleaned = tokenInput.trim();
     localStorage.setItem("dsh-game-token", cleaned);
     setToken(cleaned);
+    autoLoadedNodeRef.current = "";
   };
 
   const handleCreateInstance = async (event: FormEvent) => {
@@ -206,7 +293,7 @@ export function App() {
       setError("创建 Minecraft 实例前必须先明确勾选同意 Mojang EULA");
       return;
     }
-    await executeTool("minecraft.instance.create", {
+    const res = await executeTool("minecraft.instance.create", {
       instanceId: instanceId.trim(),
       core: selectedCore,
       minecraftVersion: version.trim(),
@@ -215,12 +302,15 @@ export function App() {
       maxRamMb: ramMb,
       eulaAccepted: true,
     });
+    if (res) {
+      setCreateOpen(false);
+    }
   };
 
   const handleTaskAction = async (taskId: string, action: "approve" | "reject" | "cancel") => {
     try {
       await api(`/api/tasks/${taskId}/${action}`, { method: "POST" });
-      setNotice(`任务已执行 ${action} 操作。`);
+      setNotice(`任务已执行 ${action}。`);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -229,228 +319,208 @@ export function App() {
   const copyText = async (text: string, label: string) => {
     try {
       await navigator.clipboard.writeText(text);
-      setNotice(`已复制 ${label} 到剪贴板`);
+      setNotice(`已复制 ${label}`);
     } catch {
       setError("浏览器拒绝访问剪贴板，请手动复制");
     }
   };
 
-  return (
-    <div className="shell">
-      <header className="topbar">
-        <div>
-          <h1>DSH AI 游戏服务器控制中心</h1>
-          <p className="muted">本地 SQLite 持久化 · Cordis 插件化 Daemon · 标准 MCP 对接外部官方 DSH（大肥鱼）</p>
-        </div>
-        <form className="token-form" onSubmit={handleSaveToken}>
-          <input
-            type="password"
-            placeholder="粘贴控制中心 Bearer 令牌"
-            value={tokenInput}
-            onChange={(e) => setTokenInput(e.target.value)}
-          />
-          <button type="submit">连接</button>
-        </form>
-      </header>
-
-      {error && <div className="banner error">{error}</div>}
-      {notice && <div className="banner ok">{notice}</div>}
-
-      <main className="grid">
-        <section className="card">
-          <div className="card-head">
-            <h2>节点与已加载能力</h2>
-            <button type="button" onClick={() => void refreshAll()} disabled={!token}>刷新</button>
+  if (!token) {
+    return (
+      <div className={styles.connectWrap}>
+        <section className={styles.connectCard}>
+          <div>
+            <h1 className={styles.connectTitle}>AI Game Server</h1>
+            <p className={styles.connectDesc}>输入控制中心启动时生成的本地 Bearer 令牌以连接。</p>
           </div>
-          {nodes.length === 0 ? (
-            <p className="muted">暂无已注册节点，请确认本机 Daemon 已启动。</p>
-          ) : (
-            <ul className="list">
-              {nodes.map((node) => (
-                <li
-                  key={node.id}
-                  className={node.id === selectedNode ? "list-item active" : "list-item"}
-                  onClick={() => setSelectedNode(node.id)}
-                >
-                  <div>
-                    <strong>{node.name}</strong>
-                    <span className={node.online ? "badge ok" : "badge off"}>
-                      {node.online ? "在线" : "离线"}
-                    </span>
-                  </div>
-                  <div className="muted small">
-                    {node.platform} · 已注册 {node.tools.length} 个受控工具 · ID: {node.id.slice(0, 8)}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-
-        <section className="card">
-          <div className="card-head">
-            <h2>Minecraft 多核心运维</h2>
-            <button type="button" onClick={() => void loadMinecraftState()} disabled={!selectedNode || busy}>
-              拉取核心与本地实例
+          <form className={styles.connectForm} onSubmit={handleSaveToken}>
+            <input
+              className={`${styles.connectInput} mono`}
+              type="password"
+              placeholder="粘贴 Bearer 令牌"
+              value={tokenInput}
+              onChange={(e) => setTokenInput(e.target.value)}
+              required
+            />
+            <button type="submit" className={styles.connectBtn}>
+              连接控制中心
             </button>
-          </div>
-
-          {cores.length > 0 && (
-            <div className="core-grid">
-              {cores.map((core) => (
-                <div key={core.id} className={core.implemented ? "core-chip ready" : "core-chip planned"}>
-                  <span>{core.name}</span>
-                  <small>{categoryLabel[core.category] ?? core.category} · {core.implemented ? "已接入，待实测" : "计划中"}</small>
-                </div>
-              ))}
-            </div>
-          )}
-
-          <form className="form" onSubmit={handleCreateInstance}>
-            <div className="row">
-              <label>
-                核心
-                <select value={selectedCore} onChange={(e) => setSelectedCore(e.target.value)}>
-                  {cores.filter((core) => core.implemented).length === 0 && <option value="paper">Paper</option>}
-                  {cores.filter((core) => core.implemented).map((core) => (
-                    <option key={core.id} value={core.id}>
-                      {core.name}（{categoryLabel[core.category] ?? core.category} · 已接入，待实测）
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                实例 ID
-                <input value={instanceId} onChange={(e) => setInstanceId(e.target.value)} required />
-              </label>
-              <label>
-                MC 版本
-                <input value={version} onChange={(e) => setVersion(e.target.value)} required />
-              </label>
-            </div>
-            <div className="row">
-              <label>
-                端口
-                <input type="number" value={port} onChange={(e) => setPort(Number(e.target.value))} min={1024} max={65535} />
-              </label>
-              <label>
-                最大内存 (MB)
-                <input type="number" value={ramMb} onChange={(e) => setRamMb(Number(e.target.value))} min={1024} step={512} />
-              </label>
-            </div>
-            <label className="checkbox">
-              <input type="checkbox" checked={eulaAccepted} onChange={(e) => setEulaAccepted(e.target.checked)} />
-              <span>
-                我已阅读并同意{" "}
-                <a href="https://aka.ms/MinecraftEULA" target="_blank" rel="noreferrer">
-                  Minecraft EULA
-                </a>
-                （不会默认勾选）
-              </span>
-            </label>
-            <div className="actions">
-              <button
-                type="button"
-                disabled={!selectedNode || busy}
-                onClick={() => void executeTool("minecraft.environment.check", { core: selectedCore, minecraftVersion: version })}
-              >
-                检测 Java 环境
-              </button>
-              <button type="submit" disabled={!selectedNode || busy}>
-                提交创建任务（需审批）
-              </button>
-            </div>
           </form>
-
-          {instances.length > 0 && (
-            <ul className="list">
-              {instances.map((inst) => (
-                <li key={inst.instanceId} className="list-item">
-                  <div>
-                    <strong>{inst.instanceId}</strong> ({inst.core} / {inst.minecraftVersion})
-                    <span className="badge">{inst.state}</span>
-                  </div>
-                  <div className="actions">
-                    <button type="button" onClick={() => void executeTool("minecraft.instance.start", { instanceId: inst.instanceId })}>启动</button>
-                    <button type="button" onClick={() => void executeTool("minecraft.instance.stop", { instanceId: inst.instanceId })}>优雅停服</button>
-                    <button type="button" onClick={() => void executeTool("minecraft.instance.health", { instanceId: inst.instanceId })}>健康检查</button>
-                    <button type="button" onClick={() => void executeTool("minecraft.logs.tail", { instanceId: inst.instanceId, lines: 80 })}>查日志</button>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
         </section>
+      </div>
+    );
+  }
 
-        <section className="card">
-          <div className="card-head">
-            <h2>审批队列与任务追踪（待审批 {pendingApprovals.length}）</h2>
-          </div>
-          <ul className="list">
-            {tasks.slice(0, 20).map((task) => (
-              <li key={task.id} className="list-item">
-                <div>
-                  <strong>{task.toolName}</strong>
-                  <span className="badge">{statusText[task.status] ?? task.status}</span>
-                  <span className="muted small">来源：{task.source} · 风险：{task.riskLevel}</span>
-                </div>
-                {task.error && <div className="error-text small">{task.error}</div>}
-                {task.status === "pending-approval" && (
-                  <div className="actions">
-                    <button type="button" onClick={() => void handleTaskAction(task.id, "approve")}>批准执行</button>
-                    <button type="button" onClick={() => void handleTaskAction(task.id, "reject")}>拒绝</button>
-                  </div>
-                )}
-              </li>
-            ))}
-          </ul>
-        </section>
+  const shellVars = {
+    "--left-base-width": `${leftWidth}px`,
+    "--right-base-width": `${rightWidth}px`,
+  } as CSSProperties;
 
-        <section className="card">
-          <div className="card-head">
-            <h2>接入外部官方 DSH（大肥鱼）/ MCP</h2>
-            {mcpConfig && (
-              <button type="button" onClick={() => void copyText(mcpConfig.dshPatchYaml, "DSH cordis.patch.yml")}>
-                复制 Patch
-              </button>
-            )}
-          </div>
-          <p className="muted small">
-            官方 DSH（本机、1Panel 或宝塔一键部署）可独立升级。将以下补丁加入 DSH Profile 即可通过标准 MCP 调用全部游戏工具。
-          </p>
-          {mcpConfig ? (
-            <pre className="code">{mcpConfig.dshPatchYaml}</pre>
-          ) : (
-            <p className="muted">输入令牌连接后显示接入配置。</p>
-          )}
-        </section>
+  return (
+    <div
+      ref={shellRef}
+      className={styles.shell}
+      style={shellVars}
+      data-left-open={String(leftOpen)}
+      data-right-open={String(rightOpen)}
+    >
+      <div className={styles.railPane}>
+        <IconRail
+          activeView={activeView}
+          onSelectView={setActiveView}
+          themeMode={themeMode}
+          onChangeThemeMode={setThemeMode}
+          nodes={nodes}
+          selectedNodeId={selectedNode}
+          onOpenSettings={(tab) => {
+            setSettingsTab(tab);
+            setSettingsOpen(true);
+          }}
+          onDisconnect={handleDisconnect}
+          pendingApprovalCount={pendingApprovals.length}
+        />
+      </div>
 
-        <section className="card wide">
-          <div className="card-head">
-            <h2>实时运维日志与审计追踪</h2>
-          </div>
-          <div className="split">
-            <div>
-              <h3>审计事件</h3>
-              <ul className="list compact">
-                {events.slice(0, 25).map((evt) => (
-                  <li key={evt.id} className="small">
-                    <span className="muted">{evt.at.slice(11, 19)}</span> [{evt.kind}] {evt.message}
-                  </li>
-                ))}
-              </ul>
-            </div>
-            <div>
-              <h3>服务端实时日志</h3>
-              <pre className="code logbox">
-                {logs.length === 0
-                  ? "暂无服务端日志输出。"
-                  : logs.slice(-80).map((l) => `[${l.at.slice(11, 19)}] [${l.instanceId ?? l.source}] ${l.line}`).join("\n")}
-              </pre>
-            </div>
-          </div>
-        </section>
-      </main>
+      <div className={styles.leftPane} data-region="left-pane">
+        <InstanceListRail
+          instances={instances}
+          selectedInstanceId={selectedInstanceId}
+          onSelectInstance={(id) => {
+            setSelectedInstanceId(id);
+            if (activeView === "mcp") setActiveView("overview");
+          }}
+          selectedNodeId={selectedNode}
+          onRefresh={() => {
+            void refreshAll();
+            void loadMinecraftState(false);
+          }}
+          onOpenCreate={() => setCreateOpen(true)}
+          busy={busy}
+        />
+      </div>
+
+      {leftOpen && (
+        <ResizeHandle
+          side="left"
+          dragState={dragState}
+          onStartResize={startResize}
+          onKeyDown={handleKeyDown}
+        />
+      )}
+
+      <div className={styles.centerPane}>
+        <BentoStage
+          activeView={activeView}
+          onSelectView={setActiveView}
+          leftOpen={leftOpen}
+          onToggleLeft={() => setLeftOpen((prev) => !prev)}
+          rightOpen={rightOpen}
+          onToggleRight={() => setRightOpen((prev) => !prev)}
+          instances={instances}
+          selectedInstanceId={selectedInstanceId}
+          onSelectInstance={setSelectedInstanceId}
+          logs={logs}
+          tasks={tasks}
+          events={events}
+          mcpConfig={mcpConfig}
+          selectedNodeId={selectedNode}
+          busy={busy}
+          tokenInput={tokenInput}
+          onChangeTokenInput={setTokenInput}
+          onSaveToken={handleSaveToken}
+          onExecuteTool={executeTool}
+          onRefresh={async () => {
+            await refreshAll();
+            await loadMinecraftState(false);
+          }}
+          onOpenCreate={() => setCreateOpen(true)}
+          onTaskAction={(taskId, action) => void handleTaskAction(taskId, action)}
+          onCopyText={(text, label) => void copyText(text, label)}
+        />
+      </div>
+
+      {rightOpen && (
+        <ResizeHandle
+          side="right"
+          dragState={dragState}
+          onStartResize={startResize}
+          onKeyDown={handleKeyDown}
+        />
+      )}
+
+      <div className={styles.rightPane} data-region="right-pane">
+        <RightInspector
+          pendingApprovals={pendingApprovals}
+          events={events}
+          onCloseRight={() => setRightOpen(false)}
+          onTaskAction={(taskId, action) => void handleTaskAction(taskId, action)}
+        />
+      </div>
+
+      <CreateInstanceModal
+        open={createOpen}
+        cores={cores}
+        selectedCore={selectedCore}
+        onChangeCore={setSelectedCore}
+        instanceId={instanceId}
+        onChangeInstanceId={setInstanceId}
+        version={version}
+        onChangeVersion={setVersion}
+        port={port}
+        onChangePort={setPort}
+        ramMb={ramMb}
+        onChangeRamMb={setRamMb}
+        eulaAccepted={eulaAccepted}
+        onChangeEulaAccepted={setEulaAccepted}
+        busy={busy}
+        onClose={() => setCreateOpen(false)}
+        onCheckEnv={() => void executeTool("minecraft.environment.check", { core: selectedCore, minecraftVersion: version })}
+        onSubmit={handleCreateInstance}
+      />
+
+      <SettingsDialog
+        open={settingsOpen}
+        activeTab={settingsTab}
+        onChangeTab={setSettingsTab}
+        onClose={() => setSettingsOpen(false)}
+        themeMode={themeMode}
+        onChangeThemeMode={setThemeMode}
+        onResetLayout={handleResetLayout}
+        cores={cores}
+        defaultCore={selectedCore}
+        onChangeDefaultCore={setSelectedCore}
+        defaultVersion={version}
+        onChangeDefaultVersion={setVersion}
+        defaultPort={port}
+        onChangeDefaultPort={setPort}
+        defaultRamMb={ramMb}
+        onChangeDefaultRamMb={setRamMb}
+        nodes={nodes}
+        selectedNodeId={selectedNode}
+        onSelectNode={setSelectedNode}
+        mcpConfig={mcpConfig}
+        tokenInput={tokenInput}
+        onChangeTokenInput={setTokenInput}
+        onSaveToken={handleSaveToken}
+        onDisconnect={handleDisconnect}
+        onCopyText={(text, label) => void copyText(text, label)}
+      />
+
+      {(error || notice) && (
+        <div className={`${styles.toast} ${error ? styles.toastError : ""}`} role={error ? "alert" : "status"}>
+          <span>{error || notice}</span>
+          <button
+            type="button"
+            className={styles.toastClose}
+            onClick={() => {
+              setError("");
+              setNotice("");
+            }}
+          >
+            关闭
+          </button>
+        </div>
+      )}
     </div>
   );
 }

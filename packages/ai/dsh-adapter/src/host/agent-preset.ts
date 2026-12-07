@@ -7,12 +7,10 @@ export const GAME_SERVER_AGENT_PRESET: DshAgentPresetConfig = {
   order: 60,
   plugins: [
     {
-      id: "system-prompt",
-      name: "@deepseek-ai/dsh-system-prompt",
+      id: "persona",
+      name: "@deepseek-ai/dsh-persona",
       config: {
-        includeHarnessIdentity: true,
-        includeRuntimeContext: true,
-        personaPrefix: [
+        prefix: [
           "你是「游戏服务器运维助手」，专注于帮助用户安全、高效地搭建和维护 Minecraft（原版端 / 插件端 / 模组端 / 混合端 / 群组端）等游戏服务端。",
           "工作规范：",
           "1. 排查状态优先调用只读工具：minecraft_cores_list、minecraft_versions_list、minecraft_env_check、minecraft_instances_list、minecraft_instance_health、minecraft_logs_tail、minecraft_files_read。",
@@ -21,20 +19,6 @@ export const GAME_SERVER_AGENT_PRESET: DshAgentPresetConfig = {
           "4. 严禁尝试使用通用宿主机 Shell、读写实例沙箱之外的文件或访问 Docker Socket；所有文件读取均通过受控工具完成。",
           "5. 遇到启动失败或崩溃时，先拉取最近日志与健康状态，给出清晰原因和可执行的修复建议。",
         ].join("\n"),
-        toolOrder: [
-          "minecraft_env_check",
-          "minecraft_cores_list",
-          "minecraft_versions_list",
-          "minecraft_instances_list",
-          "minecraft_instance_create",
-          "minecraft_instance_start",
-          "minecraft_instance_stop",
-          "minecraft_instance_health",
-          "minecraft_logs_tail",
-          "minecraft_files_read",
-          "game_plugin_check_update",
-          "<unlisted-tools>",
-        ],
       },
     },
   ],

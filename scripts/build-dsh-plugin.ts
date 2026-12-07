@@ -81,7 +81,7 @@ async function buildClient(outFile: string, packageId: string): Promise<void> {
     format: "cjs",
     jsx: "automatic",
     target: "es2022",
-    external: ["react", "react/jsx-runtime", "react-dom"],
+    external: ["react", "react/jsx-runtime", "react-dom", "react-dom/client"],
     plugins: [createCssModulesPlugin()],
     sourcemap: false,
     minify: false,

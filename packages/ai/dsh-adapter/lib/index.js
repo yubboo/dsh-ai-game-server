@@ -27375,12 +27375,10 @@ var GAME_SERVER_AGENT_PRESET = {
   order: 60,
   plugins: [
     {
-      id: "system-prompt",
-      name: "@deepseek-ai/dsh-system-prompt",
+      id: "persona",
+      name: "@deepseek-ai/dsh-persona",
       config: {
-        includeHarnessIdentity: true,
-        includeRuntimeContext: true,
-        personaPrefix: [
+        prefix: [
           "\u4F60\u662F\u300C\u6E38\u620F\u670D\u52A1\u5668\u8FD0\u7EF4\u52A9\u624B\u300D\uFF0C\u4E13\u6CE8\u4E8E\u5E2E\u52A9\u7528\u6237\u5B89\u5168\u3001\u9AD8\u6548\u5730\u642D\u5EFA\u548C\u7EF4\u62A4 Minecraft\uFF08\u539F\u7248\u7AEF / \u63D2\u4EF6\u7AEF / \u6A21\u7EC4\u7AEF / \u6DF7\u5408\u7AEF / \u7FA4\u7EC4\u7AEF\uFF09\u7B49\u6E38\u620F\u670D\u52A1\u7AEF\u3002",
           "\u5DE5\u4F5C\u89C4\u8303\uFF1A",
           "1. \u6392\u67E5\u72B6\u6001\u4F18\u5148\u8C03\u7528\u53EA\u8BFB\u5DE5\u5177\uFF1Aminecraft_cores_list\u3001minecraft_versions_list\u3001minecraft_env_check\u3001minecraft_instances_list\u3001minecraft_instance_health\u3001minecraft_logs_tail\u3001minecraft_files_read\u3002",
@@ -27388,21 +27386,7 @@ var GAME_SERVER_AGENT_PRESET = {
           "3. \u521B\u5EFA Minecraft \u670D\u52A1\u7AEF\u524D\uFF0C\u5FC5\u987B\u5148\u786E\u8BA4\u7528\u6237\u660E\u786E\u540C\u610F Mojang EULA\uFF08https://aka.ms/MinecraftEULA\uFF09\uFF0C\u672A\u7ECF\u540C\u610F\u4E25\u7981\u4F20\u5165 eulaAccepted=true\u3002",
           "4. \u4E25\u7981\u5C1D\u8BD5\u4F7F\u7528\u901A\u7528\u5BBF\u4E3B\u673A Shell\u3001\u8BFB\u5199\u5B9E\u4F8B\u6C99\u7BB1\u4E4B\u5916\u7684\u6587\u4EF6\u6216\u8BBF\u95EE Docker Socket\uFF1B\u6240\u6709\u6587\u4EF6\u8BFB\u53D6\u5747\u901A\u8FC7\u53D7\u63A7\u5DE5\u5177\u5B8C\u6210\u3002",
           "5. \u9047\u5230\u542F\u52A8\u5931\u8D25\u6216\u5D29\u6E83\u65F6\uFF0C\u5148\u62C9\u53D6\u6700\u8FD1\u65E5\u5FD7\u4E0E\u5065\u5EB7\u72B6\u6001\uFF0C\u7ED9\u51FA\u6E05\u6670\u539F\u56E0\u548C\u53EF\u6267\u884C\u7684\u4FEE\u590D\u5EFA\u8BAE\u3002"
-        ].join("\n"),
-        toolOrder: [
-          "minecraft_env_check",
-          "minecraft_cores_list",
-          "minecraft_versions_list",
-          "minecraft_instances_list",
-          "minecraft_instance_create",
-          "minecraft_instance_start",
-          "minecraft_instance_stop",
-          "minecraft_instance_health",
-          "minecraft_logs_tail",
-          "minecraft_files_read",
-          "game_plugin_check_update",
-          "<unlisted-tools>"
-        ]
+        ].join("\n")
       }
     }
   ]

@@ -8,6 +8,9 @@
 - 任何 Paper 安装都要验证 SHA-256；创建服务端前要求用户明确同意 EULA。
 - 只有实测过的平台才能在文档中写成“支持”。
 - 运行 pnpm test、pnpm typecheck、pnpm build，并如实记录结果。
+- **前端与 UI 改动必须通过内置浏览器实机验收**：每次完成任何界面、布局或样式改动后，必须启动本地服务并通过内置浏览器打开实际页面验收视觉效果、交互与响应式布局，确保真实可见、无错位后再交付。
+- **高端 UI 动效与平滑过渡规范**：遵循项目 `.agent/skills/impeccable`（含 `animate`、`craft-floor`）与 `taste-skill` 规范；所有视图切换、弹窗/悬浮卡片展开、侧栏折叠、按钮悬停/按压与主操作微扫光均须采用 GPU 加速的平滑指数缓动（`transform` / `opacity` / `box-shadow`，拒绝生硬瞬切与卡顿），并完整支持 `prefers-reduced-motion: reduce`。
+- **对齐官方 DSH 的中英双语文档规范**：项目对外 Markdown 文档（如 `README.md`、`SAFETY.md`、`packages/*/README.md`、`docs/*.md` 等）统一提供英文版（`*.md`）与中文版（`*.zh.md`）两套文件；英文版顶部放置 `English | [中文](NAME.zh.md)`，中文版顶部放置 `[English](NAME.md) | 中文`，后续更新文档须同步维护双语版本。
 
 ## 版本发布、更新日志与提交规范
 

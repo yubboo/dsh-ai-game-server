@@ -2,6 +2,7 @@ import { access, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
+import { GAME_SERVER_AGENT_PRESET } from "../src/host/agent-preset.js";
 import { createDshMcpPatch } from "../src/index.js";
 import { compareSemver, GitHubUpdateChecker } from "../src/update-checker.js";
 
@@ -17,6 +18,12 @@ describe("dsh native plugin & bundle", () => {
     });
     expect(yaml).toContain("@deepseek-ai/dsh-mcp-client");
     expect(yaml).toContain("@deepseek-ai/dsh-tool-bash");
+  });
+
+  it("composes the game-server persona without loading a duplicate system-prompt service", () => {
+    const presetPlugins = GAME_SERVER_AGENT_PRESET.plugins.map((plugin) => plugin.name);
+    expect(presetPlugins).toContain("@deepseek-ai/dsh-persona");
+    expect(presetPlugins).not.toContain("@deepseek-ai/dsh-system-prompt");
   });
 
   it("validates native DSH bundle + client manifests for GitHub root and local adapter directory installs", async () => {
@@ -45,10 +52,11 @@ describe("dsh native plugin & bundle", () => {
       expect(clientBundle).toContain(`window.__ModuleLoader__.load`);
       expect(clientBundle).toContain(JSON.stringify(pkg.name));
       expect(clientBundle).toContain("sidebar.panellist");
-      expect(clientBundle).toContain("sidebar.workspaces.header.action");
       expect(clientBundle).toContain("settings.section");
       expect(clientBundle).toContain("sidebar.right.pane.tab");
       expect(clientBundle).toContain("plugins.detail.section");
+      expect(clientBundle).toContain("data-sidebar-workspace-header");
+      expect(clientBundle).not.toContain("sidebar.workspaces.header.action");
     }
   });
 

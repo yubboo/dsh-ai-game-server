@@ -1,8 +1,8 @@
 import type { ClientContext } from "./contract/types.js";
 import { ServerGlyph } from "./icons/Icons.js";
 import { GameServerSettings } from "./settings/GameServerSettings.js";
-import { WorkspaceSecondaryMenu } from "./sidebar/WorkspaceSecondaryMenu.js";
 import { setLayoutSelectPanel } from "./sidebar/menu-directory.js";
+import { mountWorkspaceHeaderMenu } from "./sidebar/mount-workspace-menu.js";
 import { PluginDetailUpdateAction } from "./updates/PluginDetailUpdateAction.js";
 import { PluginDetailUpdateBadge } from "./updates/PluginDetailUpdateBadge.js";
 import { PluginDetailVersionSection } from "./updates/PluginDetailVersionSection.js";
@@ -24,21 +24,8 @@ export function apply(ctx: ClientContext): void {
     });
   }
 
-  // 0. 左侧「工作区」标题栏按钮：展开/收起左二会话菜单目录
-  ctx.effect(
-    () =>
-      ctx.slots.inject("sidebar.workspaces.header.action", () =>
-        ctx.slots.register(
-          {
-            name: "sidebar.workspaces.header.action",
-            id: `${PLUGIN_ID}-secondary-menu`,
-            order: 10,
-          },
-          WorkspaceSecondaryMenu,
-        ),
-      ),
-    "dsh-ai-game-server:workspace-secondary-menu",
-  );
+  // DSH exposes stable toolbar/list markers but no toolbar action slot; mount a sibling control and in-region view.
+  ctx.effect(() => mountWorkspaceHeaderMenu(), "dsh-ai-game-server:workspace-secondary-menu");
 
   // 1. 左侧主导航栏入口 + 全屏工作台页面
   ctx.effect(
