@@ -12,13 +12,13 @@ import type {
 import { BentoStage } from "./components/BentoStage.tsx";
 import { CreateInstanceModal } from "./components/CreateInstanceModal.tsx";
 import { IconRail } from "./components/IconRail.tsx";
-import { InstanceListRail } from "./components/InstanceListRail.tsx";
 import { ResizeHandle } from "./components/ResizeHandle.tsx";
 import { RightInspector } from "./components/RightInspector.tsx";
+import { SecondarySidebar } from "./components/SecondarySidebar.tsx";
 import { SettingsDialog, type SettingsTab } from "./components/SettingsDialog.tsx";
 import { useSidebarResize, type ResizeSide } from "./layout/use-sidebar-resize.ts";
 import { useThemeMode } from "./layout/use-theme-mode.ts";
-import type { McpConfigReply, RailView } from "./types/control-center.ts";
+import type { ApprovalsSection, LogLevelFilter, McpConfigReply, McpSection, RailView } from "./types/control-center.ts";
 import styles from "./App.module.css";
 
 function readBoolPref(key: string, fallback: boolean): boolean {
@@ -35,6 +35,9 @@ function readBoolPref(key: string, fallback: boolean): boolean {
 export function App() {
   const { mode: themeMode, setMode: setThemeMode } = useThemeMode();
   const [activeView, setActiveView] = useState<RailView>("overview");
+  const [consoleLogLevel, setConsoleLogLevel] = useState<LogLevelFilter>("all");
+  const [approvalsSection, setApprovalsSection] = useState<ApprovalsSection>("pending");
+  const [mcpSection, setMcpSection] = useState<McpSection>("patch");
   const [createOpen, setCreateOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance");
@@ -382,13 +385,22 @@ export function App() {
       </div>
 
       <div className={styles.leftPane} data-region="left-pane">
-        <InstanceListRail
+        <SecondarySidebar
+          activeView={activeView}
           instances={instances}
           selectedInstanceId={selectedInstanceId}
-          onSelectInstance={(id) => {
-            setSelectedInstanceId(id);
-            if (activeView === "mcp") setActiveView("overview");
-          }}
+          onSelectInstance={setSelectedInstanceId}
+          consoleLogLevel={consoleLogLevel}
+          onChangeConsoleLogLevel={setConsoleLogLevel}
+          approvalsSection={approvalsSection}
+          onChangeApprovalsSection={setApprovalsSection}
+          pendingCount={pendingApprovals.length}
+          tasksCount={tasks.length}
+          eventsCount={events.length}
+          mcpSection={mcpSection}
+          onChangeMcpSection={setMcpSection}
+          nodesCount={nodes.length}
+          coresCount={cores.length}
           selectedNodeId={selectedNode}
           onRefresh={() => {
             void refreshAll();
@@ -419,6 +431,12 @@ export function App() {
           instances={instances}
           selectedInstanceId={selectedInstanceId}
           onSelectInstance={setSelectedInstanceId}
+          consoleLogLevel={consoleLogLevel}
+          onChangeConsoleLogLevel={setConsoleLogLevel}
+          approvalsSection={approvalsSection}
+          mcpSection={mcpSection}
+          nodes={nodes}
+          cores={cores}
           logs={logs}
           tasks={tasks}
           events={events}

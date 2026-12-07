@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -217,6 +217,48 @@ describe("minecraft runtime", () => {
         fetcher: makeFetcher(payload, "0".repeat(40)),
       });
       await expect(badMetadataRuntime.getCore("vanilla").getRelease("1.21.4")).rejects.toThrow("元数据 SHA-1");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("enforces sandbox allowlist, auto-backup on writeInstanceFile, and validates sendCommand", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "dsh-mc-write-test-"));
+    try {
+      const instDir = join(dir, "cfg-test");
+      await mkdir(instDir, { recursive: true });
+      await writeFile(
+        join(instDir, "instance.json"),
+        JSON.stringify({
+          instanceId: "cfg-test",
+          core: "paper",
+          category: "plugin",
+          minecraftVersion: "1.21.4",
+          port: 25565,
+          minRamMb: 1024,
+          maxRamMb: 2048,
+          eulaAccepted: true,
+          state: "stopped",
+          createdAt: new Date().toISOString(),
+          minimumJava: 21,
+          build: 1,
+        }),
+      );
+      await writeFile(join(instDir, "server.properties"), "max-players=20\n", "utf8");
+
+      const runtime = new MinecraftRuntime(dir);
+      const written = await runtime.writeInstanceFile("cfg-test", "server.properties", "max-players=40\n");
+      expect(written.relativePath).toBe("server.properties");
+      expect(written.backupPath).toMatch(/^\.backups\/server\.properties\..+\.bak$/);
+      expect(await readFile(join(instDir, "server.properties"), "utf8")).toBe("max-players=40\n");
+      expect(await readFile(join(instDir, written.backupPath!), "utf8")).toBe("max-players=20\n");
+
+      await expect(runtime.writeInstanceFile("cfg-test", "eula.txt", "eula=true\n")).rejects.toThrow("受保护文件");
+      await expect(runtime.writeInstanceFile("cfg-test", "run.bat", "echo hi")).rejects.toThrow("不允许写入该类型文件");
+      await expect(runtime.writeInstanceFile("cfg-test", "../escape.yml", "a: 1")).rejects.toThrow("越出实例沙箱范围");
+
+      await expect(runtime.sendCommand("cfg-test", "list\nstop")).rejects.toThrow("单行文本");
+      await expect(runtime.sendCommand("cfg-test", "list")).rejects.toThrow("未运行");
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

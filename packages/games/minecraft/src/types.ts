@@ -76,3 +76,16 @@ export interface MinecraftFileReadResult {
   content: string;
   truncated: boolean;
 }
+
+export interface MinecraftFileWriteResult {
+  instanceId: string;
+  relativePath: string;
+  bytes: number;
+  backupPath?: string;
+}
+
+export interface MinecraftCommandResult {
+  instanceId: string;
+  command: string;
+  sentAt: string;
+}

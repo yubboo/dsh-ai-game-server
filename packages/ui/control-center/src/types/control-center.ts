@@ -6,6 +6,10 @@ export type ResolvedTheme = "dark" | "light";
 
 export type RailView = "overview" | "console" | "approvals" | "mcp";
 
+export type ApprovalsSection = "pending" | "tasks" | "audit";
+
+export type McpSection = "patch" | "nodes" | "cores" | "token";
+
 export type CategoryFilter = "all" | MinecraftCoreCategory;
 
 export type LogLevelFilter = "all" | "info" | "warn" | "error";

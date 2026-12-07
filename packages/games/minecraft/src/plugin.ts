@@ -232,5 +232,48 @@ export const minecraftPlugin = {
       },
       ctx,
     );
+
+    ctx.toolRegistry.register(
+      {
+        name: "minecraft.files.write",
+        title: "受控写入实例沙箱配置",
+        description: "仅允许编辑实例沙箱内白名单配置文件（.properties/.yml/.yaml/.json/.toml/.txt，禁止修改 eula.txt 与 instance.json），写入前自动备份并需人工审批。",
+        category: "minecraft",
+        riskLevel: "high",
+        requiresApproval: true,
+        timeoutMs: 15_000,
+        cancellable: false,
+        auditEvent: "minecraft.files.write",
+        inputSchema: z.object({
+          instanceId: instanceIdSchema,
+          relativePath: z.string().min(1).max(200),
+          content: z.string().max(512 * 1024),
+        }),
+        lockKey: (input) => `minecraft:${input.instanceId}`,
+        handler: async (input) => runtime.writeInstanceFile(input.instanceId, input.relativePath, input.content),
+      },
+      ctx,
+    );
+
+    ctx.toolRegistry.register(
+      {
+        name: "minecraft.command.send",
+        title: "发送受控服务端指令",
+        description: "向运行中的 Minecraft 实例 stdin 发送单行受控指令（如 list、save-all、say、whitelist），需人工审批并记录审计。",
+        category: "minecraft",
+        riskLevel: "medium",
+        requiresApproval: true,
+        timeoutMs: 15_000,
+        cancellable: false,
+        auditEvent: "minecraft.command.send",
+        inputSchema: z.object({
+          instanceId: instanceIdSchema,
+          command: z.string().min(1).max(256),
+        }),
+        lockKey: (input) => `minecraft:${input.instanceId}`,
+        handler: async (input) => runtime.sendCommand(input.instanceId, input.command),
+      },
+      ctx,
+    );
   },
 };

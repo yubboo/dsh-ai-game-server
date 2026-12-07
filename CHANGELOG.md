@@ -4,7 +4,13 @@
 
 ## [Unreleased]
 
+---
+
+## [0.0.5] - 2026-12-08
+
 ### 新增
+- **新增受控服务端指令发送与沙箱配置编辑（`minecraft.command.send` / `minecraft.files.write`）**：支持向运行中实例 `stdin` 发送单行受控指令及在线编辑白名单配置文件（`.properties/.yml/.yaml/.json/.toml/.txt`，禁止修改 `eula.txt` 与 `instance.json`），写入前自动备份至 `.backups/` 并强制走人工审批与审计，同步接入控制中心实例详情工作台与 MCP。
+- **实现四域三栏上下文联动导航（`SecondarySidebar`）**：左一图标栏（实例管理 / 实时终端 / 审批与审计 / MCP 接入）动态联动左二二级目录与中间主画布。
 - **对齐官方 DSH 建立中英双语文档体系**：新增 `README.md` / `README.zh.md`、`SAFETY.md` / `SAFETY.zh.md` 与 `packages/ai/dsh-adapter/README.md` / `README.zh.md` 双向切换入口，并将中英双语文档规范与内置浏览器实机验收规则写入 `AGENTS.md`。
 - **接入 Mojang Vanilla 原版服务端**：通过官方版本清单获取正式版元数据，校验元数据 SHA-1、服务端 JAR SHA-1 与文件大小，并按元数据检查最低 Java 版本；UI 仅标记为「已接入，待实测」。
 

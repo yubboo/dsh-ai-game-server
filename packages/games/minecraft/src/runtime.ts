@@ -3,7 +3,7 @@ import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
 import { createWriteStream } from "node:fs";
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createConnection } from "node:net";
-import { join, normalize, resolve, sep } from "node:path";
+import { dirname, join, normalize, resolve, sep } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { MinecraftCoreInfo, MinecraftInstanceSummary } from "@dsh-ai-game-server/contracts-core";
@@ -12,10 +12,12 @@ import { PaperCoreProvider } from "./cores/paper.js";
 import { VanillaCoreProvider } from "./cores/vanilla.js";
 import type {
   Fetcher,
+  MinecraftCommandResult,
   MinecraftCoreProvider,
   MinecraftCreateInput,
   MinecraftEnvironment,
   MinecraftFileReadResult,
+  MinecraftFileWriteResult,
   MinecraftHealth,
   MinecraftLogTailResult,
   SpawnProcess,
@@ -25,6 +27,9 @@ const STARTUP_LOG_TIMEOUT_MS = 180_000;
 const GRACEFUL_STOP_TIMEOUT_MS = 15_000;
 const MAX_MEMORY_LOG_LINES = 500;
 const MAX_SANDBOX_READ_BYTES = 256 * 1024;
+const MAX_SANDBOX_WRITE_BYTES = 512 * 1024;
+const ALLOWED_WRITE_EXTENSIONS = new Set([".properties", ".yml", ".yaml", ".json", ".toml", ".txt"]);
+const FORBIDDEN_WRITE_FILES = new Set(["eula.txt", "instance.json"]);
 const SERVER_DOWNLOAD_USER_AGENT = "dsh-ai-game-server (Minecraft server manager)";
 
 export interface MinecraftRuntimeOptions {
@@ -406,6 +411,77 @@ export class MinecraftRuntime {
       content: slice.toString("utf8"),
       truncated,
     };
+  }
+
+  async writeInstanceFile(
+    instanceId: string,
+    relativePath: string,
+    content: string,
+  ): Promise<MinecraftFileWriteResult> {
+    await this.readInstance(instanceId);
+    const normalizedRel = normalize(relativePath.trim()).replace(/\\/g, "/");
+    const lowerRel = normalizedRel.toLowerCase();
+    const extIdx = lowerRel.lastIndexOf(".");
+    const ext = extIdx >= 0 ? lowerRel.slice(extIdx) : "";
+    if (!ALLOWED_WRITE_EXTENSIONS.has(ext)) {
+      throw new Error(`不允许写入该类型文件（仅允许 ${[...ALLOWED_WRITE_EXTENSIONS].join(" / ")} 配置文件）`);
+    }
+    const baseName = lowerRel.split("/").pop() ?? "";
+    if (FORBIDDEN_WRITE_FILES.has(baseName)) {
+      throw new Error(`禁止通过通用配置写入工具修改受保护文件 ${baseName}`);
+    }
+    const bytes = Buffer.byteLength(content, "utf8");
+    if (bytes > MAX_SANDBOX_WRITE_BYTES) {
+      throw new Error(`配置文件超出写入大小上限（最大 ${Math.round(MAX_SANDBOX_WRITE_BYTES / 1024)} KB）`);
+    }
+
+    const fullPath = this.resolveInstanceFile(instanceId, normalizedRel);
+    let backupPath: string | undefined;
+    try {
+      const info = await stat(fullPath);
+      if (info.isFile()) {
+        const backupsDir = this.resolveInstanceFile(instanceId, ".backups");
+        await mkdir(backupsDir, { recursive: true });
+        const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+        const safeName = normalizedRel.replace(/[^a-zA-Z0-9._-]/g, "_");
+        const backupRel = `.backups/${safeName}.${stamp}.bak`;
+        const backupFull = this.resolveInstanceFile(instanceId, backupRel);
+        const existing = await readFile(fullPath);
+        await writeFile(backupFull, existing);
+        backupPath = backupRel;
+      }
+    } catch {
+      // File does not exist yet; proceed without backup.
+    }
+
+    await mkdir(dirname(fullPath), { recursive: true });
+    await writeFile(fullPath, content, "utf8");
+    this.recordLogLine(instanceId, `[ControlCenter] 已更新沙箱配置 ${normalizedRel}${backupPath ? `（已自动备份至 ${backupPath}）` : ""}`);
+    return {
+      instanceId,
+      relativePath: normalizedRel,
+      bytes,
+      ...(backupPath ? { backupPath } : {}),
+    };
+  }
+
+  async sendCommand(instanceId: string, command: string): Promise<MinecraftCommandResult> {
+    await this.readInstance(instanceId);
+    if (/[\r\n]/.test(command)) {
+      throw new Error("服务端指令仅允许单行文本，禁止包含换行符");
+    }
+    const cleaned = command.trim().replace(/^\/+/, "");
+    if (!cleaned || cleaned.length > 256) {
+      throw new Error("服务端指令不能为空且长度不得超过 256 个字符");
+    }
+    const child = this.children.get(instanceId);
+    if (!child || child.exitCode !== null || !child.stdin || child.stdin.destroyed) {
+      throw new Error("实例当前未运行，无法发送控制台指令");
+    }
+    child.stdin.write(`${cleaned}\n`);
+    const sentAt = new Date().toISOString();
+    this.recordLogLine(instanceId, `[ConsoleInput] > ${cleaned}`);
+    return { instanceId, command: cleaned, sentAt };
   }
 
   resolveInstanceFile(instanceId: string, relativePath: string): string {
